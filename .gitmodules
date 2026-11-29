@@ -1,3 +1,7 @@
 [submodule "study_material"]
 	path = study_material
 	url = https://github.com/cybergeekgyan/Quant-Developers-Resources.git
+
+[submodule "research_workspace/projects/dlsa_replication/reference/dlsa-public"]
+	path = research_workspace/projects/dlsa_replication/reference/dlsa-public
+	url = https://github.com/gregzanotti/dlsa-public.git

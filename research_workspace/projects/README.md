@@ -1,6 +1,6 @@
 # Independent strategy replication projects
 
-No strategy has been selected or implemented yet. Use the catalogue's project_candidates.csv to shortlist projects. After approval, copy templates/project_spec.md into a new project folder (e.g. PJR001_equity_stat_arb/).
+The first project is [Deep Learning Statistical Arbitrage replication](dlsa_replication/README.md). Its workspace is set up for independent implementation. Use the catalogue's project_candidates.csv for future projects and start each with [the project specification template](templates/project_spec.md).
 
 Suggested per-project layout once selected:
 - README.md and SPEC.md: hypothesis, sources and approved design.
