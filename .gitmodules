@@ -1,0 +1,3 @@
+[submodule "study_material"]
+	path = study_material
+	url = https://github.com/cybergeekgyan/Quant-Developers-Resources.git
