@@ -1,0 +1,19 @@
+{
+  "symbol": "GENUSPOWER",
+  "announced_on": "2026-10-28",
+  "record_date": "2026-10-30",
+  "offer_price": "312",
+  "entry_date": "2026-10-29",
+  "entry_close": "278.30",
+  "settled_on": "2026-11-17",
+  "exit_date": "2026-11-18",
+  "exit_close": "263.90",
+  "results_published_on": "2026-11-18",
+  "small_category_reserved": 712500,
+  "small_category_tendered": 1237667,
+  "sources": {
+    "announcement": "https://nsearchives.nseindia.com/corporate/GENUSPOWER_28102026121225_Intimation_PA.pdf",
+    "results": "https://nsearchives.nseindia.com/corporate/GENUSPOWER_18112026110759_Genus_Power_Post_Buy_Back_Public_Announcement.pdf",
+    "prices": "https://twelvedata.com/markets/415992/stock/nse/genuspower/historical-data/"
+  }
+}
