@@ -1,0 +1,9 @@
+symbol,record_date,results_date,offer_price,offered_shares,small_reserved,small_tendered,source
+WIPRO,2017-09-15,2017-12-21,320,343750000,51562500,51937544,https://www.sec.gov/Archives/edgar/data/1123799/000119312517374905/d478799dex991.htm
+WIPRO,2023-06-16,2023-07-06,445,269662921,40449439,51834484,https://www.sec.gov/Archives/edgar/data/1123799/000119312523183781/d526541dex991.htm
+TIPSINDLTD,2024-04-22,2025-04-30,625,595000,89250,1070987,https://www.sebi.gov.in/sebi_data/commondocs/apr-2025/Tips%20Industries%20Limited_POPA_p.pdf
+TPL,2025-07-23,2025-08-13,875,2000000,354604,1834493,https://nsearchives.nseindia.com/corporate/TPL_13082025135353_TPL_BB_PostBBPA_dt13082025_signed.pdf
+INFY,2025-11-14,2025-12-05,1800,100000000,15000000,27190448,https://www.sebi.gov.in/sebi_data/commondocs/dec-2025/Infosys%20Limited-PoPA_p.pdf
+ONWARDTEC,2026-05-18,2026-06-30,328,548780,93677,398730,https://www.sebi.gov.in/sebi_data/commondocs/jun-2026/Onward%20Technologies%20Limited%20-POA_p.pdf
+TCI,2026-10-09,2026-10-29,960,1562500,234375,358736,https://nsearchives.nseindia.com/corporate/ak_bansal_tcil_com_29102026151102_TCIL.pdf
+GENUSPOWER,2026-10-30,2026-11-18,312,4750000,712500,1237667,https://nsearchives.nseindia.com/corporate/GENUSPOWER_18112026110759_Genus_Power_Post_Buy_Back_Public_Announcement.pdf
