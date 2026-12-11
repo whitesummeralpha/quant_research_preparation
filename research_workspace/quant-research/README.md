@@ -17,12 +17,10 @@ equity-ingest --mode incremental --config configs/universe.yaml --data-root data
 ```
 
 Use `python -m data_pipeline.ingest` if the console command is unavailable.
-The sample watchlist covers US, India, UK and Japan. Edit the start date and
-ticker/venue mappings before a large backfill. On Linux, `bash scripts/setup.sh`
-sets up a local environment and `scripts/daily_update.sh` includes a cron
-example. The job returns nonzero for failed symbols. No scheduler is installed
-by this project. Query the `runs` and `events` tables in `data/metadata.db` for
-status and adjustment-repair history.
+Use `python -m venv .venv` if you want an isolated local environment. The daily
+cloud schedule and regional discovery run through GitHub Actions. The local
+ingestion command returns nonzero for failed symbols. Query the `runs` and
+`events` tables in `data/metadata.db` for status and adjustment-repair history.
 
 ## Use the resulting data
 
