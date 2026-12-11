@@ -37,6 +37,9 @@ def load_bars(root: Path, *, region: str | None = None, symbols: list[str] | Non
     if not records:
         return pl.DataFrame(schema=SCHEMA)
     paths = [str(root / record[0]) for record in records]
+    if as_of is not None and any(not Path(path).is_file() for path in paths):
+        raise FileNotFoundError("Archived partition is unavailable in this checkout; "
+                                "load the dataset from the corresponding Git commit")
     conditions, params = [], [paths]
     for clause, value in [("session >= ?", start), ("session <= ?", end),
                           ("symbol IN (SELECT unnest(?))", symbols), ("timestamp <= ?", as_of)]:

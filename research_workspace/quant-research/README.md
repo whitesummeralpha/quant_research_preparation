@@ -39,20 +39,29 @@ print(bars.select("symbol", "timestamp", "raw_close", "adj_close", "volume").tai
 ```
 
 Inputs are cached as immutable symbol-level vendor exports in `data/raw/`.
-Processed files live at
-`data/processed/1d/{region}/year=YYYY/{generation}/data.parquet`.
-Always use the loader or read SQLite's partition manifest. A wildcard scan of
-the physical folders would include superseded generations. SQLite publishes
-the new files and watermark together for each instrument. Local filesystem
-locking serializes daily jobs. A failed publish can leave an unreferenced file,
-which readers ignore. Old files are retained for snapshot replay.
+Processed files use stable paths at
+`data/processed/1d/{region}/year=YYYY/data.parquet`. The updater writes each
+changed partition in sorted order with Zstandard compression. When incoming
+rows match their stored values, they retain the original observation time and
+the partition is untouched. Corporate-action revisions can update older years.
+Departing partition versions are retained in the local ignored `data/.history/`
+directory. Published revisions can be recovered from Git history.
+
+The repository workflow runs daily at 05:30 UTC and can be run manually.
+It checks all eight configured symbols and commits Parquet and SQLite only
+after DuckDB verification passes. The Actions checkout provides the data
+state for the next run. For a regional rebuild, run:
+
+```sh
+equity-ingest --backfill-region IN,JP --start-date 2015-01-01
+```
 
 Incremental mode requests a five-calendar-day overlap and upserts on symbol
 and UTC timestamp. A changed adjustment ratio, changed corporate-action
 fields, or a newly reported split/dividend triggers a full-history fetch.
 A change of provider also requires a complete replacement of stored sessions.
-Venue calendar mismatches, missing expected sessions after the publication
-grace period, and repairs that would remove stored observations fail visibly.
+Missing recent expected sessions after the publication grace period, and
+repairs that would remove stored observations, fail visibly.
 
 A timezone-aware `as_of` argument queries the latest archived partition
 versions available by that time. It cannot reconstruct revisions before
@@ -65,9 +74,11 @@ optional and requires an independently eligible account and `TIINGO_TOKEN`.
 The default workflow requires no paid service. Data availability, retention,
 limits, and reuse rights depend on the source.
 
-The sample NSE symbols use XBOM as an India calendar proxy. Validate NSE
-holidays and special sessions before relying on those symbols. A venue
-mismatch fails validation. The per-symbol liquidity threshold is in local
+The NSE and Japan feeds accept historical vendor dates with positive volume
+when the configured calendar disagrees. Their UTC close is inferred using
+the exchange time zone and normal close applicable on the date. Those dates
+are logged in SQLite. Recent expected sessions still undergo coverage checks.
+The per-symbol liquidity threshold is in local
 quote units. The UK quote-unit convention can differ by ticker. The sample
 does not use FX conversion or maintain point-in-time index membership.
 

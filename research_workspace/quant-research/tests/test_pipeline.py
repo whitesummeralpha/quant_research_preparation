@@ -78,3 +78,46 @@ def test_future_price_cannot_change_earlier_features_weights_or_pnl(tmp_path: Pa
     assert labels["forward_1"][-2] == pytest.approx(
         original["adj_close"][-1] / original["adj_close"][-2] - 1
     )
+
+
+def test_india_and_japan_historical_sessions_and_unchanged_partition(tmp_path: Path):
+    india = Instrument("INFY.NS", "INFY.NS", "IN", "XBOM")
+    japan = Instrument("7203.T", "7203.T", "JP", "XTKS")
+    vendor_days = {"IN": date(2015, 1, 26), "JP": date(2015, 1, 12)}
+
+    class HistoricalProvider(BaseDataProvider):
+        name = "historical"
+
+        def fetch(self, instruments, start, end):
+            results = {}
+            for asset in instruments:
+                calendar = xcals.get_calendar(asset.calendar)
+                days = {day.date() for day in calendar.sessions_in_range(
+                    "2015-12-20", (end - timedelta(days=1)).isoformat()
+                )}
+                days.add(vendor_days[asset.region])
+                quotes = [Quote(day, 100, 100, 1000) for day in sorted(days) if start <= day < end]
+                results[asset.symbol] = Download(self.name, quotes, "fixture", "csv")
+            return results
+
+    assets = [india, japan]
+    provider = HistoricalProvider()
+    start = date(2015, 1, 1)
+    first = datetime(2016, 1, 4, 23, tzinfo=UTC)
+    later = first + timedelta(days=1)
+    assert update(tmp_path, assets, start, "full", [provider], first) == {}
+    before = {}
+    for region in vendor_days:
+        path = tmp_path / "processed" / "1d" / region / "year=2015" / "data.parquet"
+        before[path] = (path.stat().st_mtime_ns, path.read_bytes())
+    assert update(tmp_path, assets, start, "incremental", [provider], later) == {}
+    assert update(tmp_path, assets, start, "incremental", [provider], later) == {}
+    for path, expected in before.items():
+        assert (path.stat().st_mtime_ns, path.read_bytes()) == expected
+    bars = load_bars(tmp_path)
+    assert not bars.select("symbol", "timestamp").is_duplicated().any()
+    for region, day in vendor_days.items():
+        row, = bars.filter((pl.col("region") == region) & (pl.col("session") == day)).to_dicts()
+        assert row["exchange_tz"] in {"Asia/Kolkata", "Asia/Calcutta", "Asia/Tokyo"}
+        close = (10, 0) if region == "IN" else (6, 0)
+        assert (row["timestamp"].hour, row["timestamp"].minute) == close

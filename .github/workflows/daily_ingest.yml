@@ -1,0 +1,68 @@
+name: Daily equity data
+
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+    inputs:
+      backfill_region:
+        description: 'Optional comma-separated regions to fully backfill, e.g. IN,JP'
+        type: string
+      start_date:
+        description: 'Inclusive date for the optional regional backfill'
+        type: string
+        default: '2015-01-01'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/daily_ingest.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-equity-data-main
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: research_workspace/quant-research
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: research_workspace/quant-research/pyproject.toml
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Test market data pipeline
+        run: python -m pytest tests -q
+      - name: Backfill selected regions
+        if: inputs.backfill_region != ''
+        env:
+          BACKFILL_REGION: ${{ inputs.backfill_region }}
+          START_DATE: ${{ inputs.start_date }}
+        run: python -m data_pipeline.ingest --backfill-region "$BACKFILL_REGION" --start-date "$START_DATE"
+      - name: Update the watchlist
+        run: python -m data_pipeline.ingest --mode incremental
+      - name: Verify Parquet and SQLite
+        run: python -m data_pipeline.verify
+      - name: Commit and push verified dataset
+        run: |
+          git add -- data/processed data/metadata.db
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update daily global equities data'
+          git push origin HEAD:main

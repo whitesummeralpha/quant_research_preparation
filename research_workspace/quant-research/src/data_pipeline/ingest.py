@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 import math
 from pathlib import Path
 import re
+from shutil import copyfile
 import sqlite3
 from uuid import uuid4
 
@@ -22,6 +23,15 @@ from .providers import (
 from .storage import SCHEMA, connect
 
 OVERLAP = timedelta(days=5)
+VENDOR_HISTORICAL_REGIONS = {"IN", "JP"}
+RECENT_VALIDATION = timedelta(days=14)
+
+
+def _vendor_close(asset: Instrument, session: date, calendar) -> datetime:
+    close = time(15, 30)
+    if asset.region == "JP" and session < date(2024, 11, 5):
+        close = time(15)
+    return datetime.combine(session, close, tzinfo=calendar.tz).astimezone(UTC)
 
 
 def settings(path: Path) -> tuple[date, list[Instrument]]:
@@ -40,9 +50,14 @@ def _normalized(asset: Instrument, batch: Download, now: datetime) -> pl.DataFra
     seen: set[date] = set()
     for quote in batch.quotes:
         day = quote.session.isoformat()
-        if not calendar.is_session(day):
+        if calendar.is_session(day):
+            timestamp = calendar.session_close(day).to_pydatetime().astimezone(UTC)
+        elif asset.region in VENDOR_HISTORICAL_REGIONS:
+            if quote.volume is None or quote.volume <= 0:
+                continue
+            timestamp = _vendor_close(asset, quote.session, calendar)
+        else:
             raise ValueError(f"{asset.symbol}: vendor date {day} is outside {asset.calendar}")
-        timestamp = calendar.session_close(day).to_pydatetime().astimezone(UTC)
         if timestamp >= now:
             continue
         if quote.session in seen:
@@ -115,19 +130,38 @@ def _publish(db: sqlite3.Connection, root: Path, run_id: str, old: pl.DataFrame,
         for year in sorted(years):
             entry = db.execute("SELECT path FROM partitions WHERE region=? AND year=?",
                                (asset.region, year)).fetchone()
-            existing = pl.read_parquet(root / entry[0]) if entry else pl.DataFrame(schema=SCHEMA)
+            previous = pl.read_parquet(root / entry[0]) if entry else pl.DataFrame(schema=SCHEMA)
             fresh = bars.filter(pl.col("session").dt.year() == year)
+            fields = [column for column in SCHEMA if column != "observed_at"]
+            unchanged = previous.join(fresh.select(fields), on=fields, how="semi", nulls_equal=True)
+            fresh = fresh.join(unchanged.select("symbol", "timestamp"),
+                               on=["symbol", "timestamp"], how="anti")
             if replace:
-                existing = existing.filter(pl.col("symbol") != asset.symbol)
+                existing = pl.concat([previous.filter(pl.col("symbol") != asset.symbol), unchanged])
             else:
-                existing = existing.join(fresh.select("symbol", "timestamp"),
+                existing = previous.join(fresh.select("symbol", "timestamp"),
                                          on=["symbol", "timestamp"], how="anti")
             merged = pl.concat([existing, fresh]).sort("symbol", "timestamp")
-            relative = (Path("processed") / "1d" / asset.region / f"year={year}"
-                        / uuid4().hex / "data.parquet")
+            relative = Path("processed") / "1d" / asset.region / f"year={year}" / "data.parquet"
             destination = root / relative
-            destination.parent.mkdir(parents=True)
-            merged.write_parquet(destination)
+            if entry and entry[0] == relative.as_posix() and merged.equals(previous):
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if entry:
+                prior = root / entry[0]
+                archive = Path(".history") / asset.region / str(year) / f"{uuid4().hex}.parquet"
+                (root / archive).parent.mkdir(parents=True, exist_ok=True)
+                copyfile(prior, root / archive)
+                db.execute("UPDATE partition_versions SET path=? WHERE path=?",
+                           (archive.as_posix(), entry[0]))
+            temp = destination.with_name(f".{uuid4().hex}.tmp")
+            try:
+                merged.write_parquet(temp, compression="zstd", compression_level=9)
+                temp.replace(destination)
+            finally:
+                temp.unlink(missing_ok=True)
+            if entry and prior != destination:
+                prior.unlink()
             db.execute("INSERT OR REPLACE INTO partitions VALUES (?,?,?)",
                        (asset.region, year, relative.as_posix()))
             db.execute("INSERT INTO partition_versions(region, year, observed_at, path) VALUES (?,?,?,?)",
@@ -201,10 +235,20 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
                             if fresh.is_empty():
                                 raise ValueError("No completed exchange sessions")
                             calendar = xcals.get_calendar(asset.calendar)
+                            coverage_start = fresh["session"].min()
+                            if asset.region in VENDOR_HISTORICAL_REGIONS:
+                                coverage_start = max(coverage_start, (now - RECENT_VALIDATION).date())
+                            coverage_end = (now - timedelta(hours=8)).date()
                             expected = calendar.sessions_in_range(
-                                fresh["session"].min().isoformat(),
-                                (now - timedelta(hours=8)).date().isoformat(),
-                            ) if fresh["session"].min() <= (now - timedelta(hours=8)).date() else []
+                                coverage_start.isoformat(), coverage_end.isoformat(),
+                            ) if coverage_start <= coverage_end else []
+                            atypical = [day for day in fresh["session"]
+                                        if not calendar.is_session(day.isoformat())]
+                            if atypical:
+                                with db:
+                                    db.execute("INSERT INTO events VALUES (?,?,?,?)",
+                                               (run_id, asset.symbol, "vendor_sessions_inferred_close",
+                                                ",".join(day.isoformat() for day in atypical)))
                             received = set(fresh["session"])
                             missing = [session.date() for session in expected if session.date() not in received
                                        and calendar.session_close(session).to_pydatetime() <= now - timedelta(hours=8)]
@@ -227,12 +271,22 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["full", "incremental"], required=True)
+    parser.add_argument("--mode", choices=["full", "incremental"], default="incremental")
+    parser.add_argument("--backfill-region", help="Comma-separated regions for a full backfill")
+    parser.add_argument("--start-date", type=date.fromisoformat, help="Inclusive YYYY-MM-DD start")
     parser.add_argument("--config", type=Path, default=Path("configs/universe.yaml"))
     parser.add_argument("--data-root", type=Path, default=Path("data"))
     args = parser.parse_args()
     start, assets = settings(args.config)
-    failures = update(args.data_root, assets, start, args.mode,
+    mode = args.mode
+    if args.backfill_region:
+        regions = {item.strip().upper() for item in args.backfill_region.split(",")}
+        unknown = regions - {asset.region for asset in assets}
+        if unknown:
+            parser.error("Unknown backfill regions: " + ", ".join(sorted(unknown)))
+        assets = [asset for asset in assets if asset.region in regions]
+        mode = "full"
+    failures = update(args.data_root, assets, args.start_date or start, mode,
                       [YFinanceProvider(), TiingoProvider(), StooqFallbackProvider()])
     for symbol, reason in failures.items():
         print(f"{symbol}: {reason}")

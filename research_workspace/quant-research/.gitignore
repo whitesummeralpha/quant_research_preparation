@@ -1,5 +1,10 @@
-/data/**
+/data/*
 !/data/.gitkeep
+!/data/processed/
+!/data/metadata.db
+/data/processed/**/*
+!/data/processed/**/
+!/data/processed/**/*.parquet
 /runs/
 __pycache__/
 *.egg-info/
