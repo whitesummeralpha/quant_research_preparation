@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "global-equity-research"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["yfinance>=0.2.65", "requests>=2.32", "duckdb>=1.2", "polars>=1.30", "pyarrow>=18", "PyYAML>=6", "exchange-calendars>=4.8", "filelock>=3.16", "tzdata>=2025.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+equity-ingest = "data_pipeline.ingest:main"
+equity-experiment = "run_experiment:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["run_experiment"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

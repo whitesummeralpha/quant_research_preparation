@@ -1,0 +1,11 @@
+# Explicit venue and vendor mappings. Each symbol is the stable local key.
+start: '2015-01-01'
+symbols:
+  - {symbol: AAPL, yahoo: AAPL, stooq: aapl.us, tiingo: AAPL, region: US, calendar: XNYS}
+  - {symbol: MSFT, yahoo: MSFT, stooq: msft.us, tiingo: MSFT, region: US, calendar: XNYS}
+  - {symbol: INFY.NS, yahoo: INFY.NS, region: IN, calendar: XBOM}
+  - {symbol: RELIANCE.NS, yahoo: RELIANCE.NS, region: IN, calendar: XBOM}
+  - {symbol: SHEL.L, yahoo: SHEL.L, region: GB, calendar: XLON}
+  - {symbol: AZN.L, yahoo: AZN.L, region: GB, calendar: XLON}
+  - {symbol: '7203.T', yahoo: '7203.T', region: JP, calendar: XTKS}
+  - {symbol: '6758.T', yahoo: '6758.T', region: JP, calendar: XTKS}

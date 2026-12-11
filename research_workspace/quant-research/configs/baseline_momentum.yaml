@@ -1,0 +1,14 @@
+# Optional research example. The daily updater never reads this file.
+data_root: data
+start: '2022-01-01'
+end: '2025-12-31'
+region: US
+factor: momentum
+lookback: 20
+min_median_dollar_volume: 1000000
+horizons: [1, 5, 20]
+quantiles: 2
+top_n: 1
+weighting: long_only
+cost_bps: 10
+output: runs/baseline_momentum
