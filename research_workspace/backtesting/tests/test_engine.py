@@ -77,3 +77,28 @@ def test_missing_bars_and_csv_duplicates(tmp_path):
         load_targets(file)
     file.write_text("session,symbol,open,close\n2025-01-06,A,,10\n", encoding="utf-8")
     assert load_bars(file) == {(D0, "A"): Bar(None, 10)}
+
+
+def test_slippage_is_adverse_on_both_sides_and_gross_excludes_it():
+    targets = {(D0, "A"): 1, (D1, "A"): 0}
+    config = Config(initial_cash=1000, cost_bps=100, slippage_bps=100)
+    result = run(market(), targets, SESSIONS, config)
+    buy, sell = result["trades"]
+    assert buy["price"] == pytest.approx(20.2)
+    assert sell["price"] == pytest.approx(29.7)
+    assert buy["cash_after"] == pytest.approx(0)
+    assert buy["slippage_cost"] == pytest.approx(buy["filled_quantity"] * .2)
+    assert sell["slippage_cost"] == pytest.approx(-sell["filled_quantity"] * .3)
+    assert result["daily"][-1]["gross_equity"] == pytest.approx(1500)
+    assert result["summary"]["total_execution_cost"] == pytest.approx(
+        sum(trade["cost"] + trade["slippage_cost"] for trade in (buy, sell)))
+
+
+def test_benchmark_relative_risk_on_matching_returns():
+    benchmark = dict(zip(SESSIONS, [1000, 1050, 1325, 1350]))
+    result = run(market(), {(D0, "A"): .5}, SESSIONS, Config(initial_cash=1000),
+                 benchmark=benchmark)
+    summary = result["summary"]
+    assert summary["annualized_volatility"] > 0
+    assert summary["annualized_tracking_error"] == 0
+    assert summary["annualized_information_ratio"] is None

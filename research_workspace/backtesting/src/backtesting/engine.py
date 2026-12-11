@@ -1,6 +1,8 @@
 """Long-only daily cash-equity target-weight simulator."""
 from dataclasses import asdict, dataclass
 from itertools import pairwise
+from math import sqrt
+from statistics import mean, stdev
 
 from .data import Bar, number, session_date
 
@@ -12,16 +14,17 @@ class Config:
     position_limit: float = 1
     gross_limit: float = 1
     min_close_notional: float | None = None
+    slippage_bps: float = 0
 
     def __post_init__(self):
         for label in ("initial_cash", "cost_bps", "position_limit", "gross_limit",
-                      "min_close_notional"):
+                      "min_close_notional", "slippage_bps"):
             value = getattr(self, label)
             if value is not None or label != "min_close_notional":
                 object.__setattr__(self, label, number(value, label))
         if not (self.initial_cash > 0 and self.cost_bps < 10_000
-                and self.position_limit <= 1 and self.gross_limit <= 1):
-            raise ValueError("Require positive cash, costs below 10000 bps and limits in [0, 1]")
+                and self.slippage_bps < 10_000 and self.position_limit <= 1 and self.gross_limit <= 1):
+            raise ValueError("Require positive cash, fees and slippage below 10000 bps, and limits in [0, 1]")
 
 
 def _validate(bars, targets, sessions):
@@ -69,7 +72,7 @@ def _weights(proposed, bars, session, symbols, config, adjustments):
     return approved
 
 
-def _execute(bars, session, decision, weights, shares, cash, rate, trades):
+def _execute(bars, session, decision, weights, shares, cash, rate, slippage, trades):
     prices = {symbol: bars[session, symbol].open for symbol in shares
               if shares[symbol] or weights[symbol]}
     if any(price is None for price in prices.values()):
@@ -79,12 +82,15 @@ def _execute(bars, session, decision, weights, shares, cash, rate, trades):
               for symbol, price in prices.items()}
     sales = sum(-qty * prices[symbol] for symbol, qty in orders.items() if qty < 0)
     buys = sum(qty * prices[symbol] for symbol, qty in orders.items() if qty > 0)
-    scale = min(1.0, (cash + sales * (1 - rate)) / (buys * (1 + rate))) if buys else 1.0
+    available = cash + sales * (1 - slippage) * (1 - rate)
+    buy_cost = buys * (1 + slippage) * (1 + rate)
+    scale = min(1.0, available / buy_cost) if buys else 1.0
     for symbol, ordered in sorted(orders.items(), key=lambda item: item[1]):
         quantity = ordered * scale if ordered > 0 else ordered
         if not ordered:
             continue
-        price = prices[symbol]
+        reference_price = prices[symbol]
+        price = reference_price * (1 + slippage if quantity > 0 else 1 - slippage)
         notional = abs(quantity) * price
         cost = notional * rate
         shares[symbol] += quantity
@@ -93,11 +99,13 @@ def _execute(bars, session, decision, weights, shares, cash, rate, trades):
             cash = 0.0
         trades.append(dict(decision_session=decision, session=session, symbol=symbol,
                            ordered_quantity=ordered, filled_quantity=quantity, price=price,
-                           notional=notional, cost=cost, cash_after=cash))
+                           notional=notional, cost=cost, cash_after=cash,
+                           reference_open=reference_price,
+                           slippage_cost=abs(quantity) * abs(price - reference_price)))
     return cash, equity
 
 
-def _simulate(bars, sessions, symbols, decisions, config, rate):
+def _simulate(bars, sessions, symbols, decisions, config, rate, slippage):
     cash = previous = config.initial_cash
     shares = dict.fromkeys(symbols, 0.0)
     daily, trades, adjustments, orders, holdings = [], [], [], [], []
@@ -107,7 +115,7 @@ def _simulate(bars, sessions, symbols, decisions, config, rate):
         opening_equity = None
         if pending:
             decision, weights = pending
-            execution = _execute(bars, session, decision, weights, shares, cash, rate, trades)
+            execution = _execute(bars, session, decision, weights, shares, cash, rate, slippage, trades)
             status = "deferred"
             if execution is not None:
                 cash, opening_equity = execution
@@ -122,7 +130,8 @@ def _simulate(bars, sessions, symbols, decisions, config, rate):
                           exposure=value / equity,
                           turnover=(sum(row["notional"] for row in session_trades)
                                     / opening_equity if opening_equity else 0.0),
-                          cost=sum(row["cost"] for row in session_trades)))
+                          cost=sum(row["cost"] for row in session_trades),
+                          slippage_cost=sum(row["slippage_cost"] for row in session_trades)))
         holdings.extend(dict(session=session, symbol=symbol, quantity=shares[symbol],
                              close=bars[session, symbol].close) for symbol in symbols)
         previous = equity
@@ -142,8 +151,9 @@ def run(bars, targets, sessions, config=Config(), *, benchmark=None):
     """Run net and zero-cost books; benchmark maps each session to a positive level."""
     sessions, symbols, decisions = _validate(bars, targets, sessions)
     daily, trades, adjustments, orders, holdings = _simulate(
-        bars, sessions, symbols, decisions, config, config.cost_bps / 10_000)
-    gross, *_ = _simulate(bars, sessions, symbols, decisions, config, 0.0)
+        bars, sessions, symbols, decisions, config, config.cost_bps / 10_000,
+        config.slippage_bps / 10_000)
+    gross, *_ = _simulate(bars, sessions, symbols, decisions, config, 0.0, 0.0)
     if benchmark is not None and set(benchmark) != set(sessions):
         raise ValueError("Benchmark must cover exactly the supplied sessions")
     peak = config.initial_cash
@@ -169,7 +179,21 @@ def run(bars, targets, sessions, config=Config(), *, benchmark=None):
                    benchmark_return=daily[-1]["benchmark_cumulative"],
                    turnover=sum(row["turnover"] for row in daily),
                    total_cost=sum(row["cost"] for row in daily),
+                   total_slippage_cost=sum(row["slippage_cost"] for row in daily),
+                   total_execution_cost=sum(row["cost"] + row["slippage_cost"] for row in daily),
                    max_drawdown=min(row["drawdown"] for row in daily),
                    average_exposure=sum(row["exposure"] for row in daily) / len(daily))
+    net_returns = [row["net_return"] for row in daily[1:]]
+    summary["annualized_volatility"] = None
+    summary["annualized_tracking_error"] = None
+    summary["annualized_information_ratio"] = None
+    if len(net_returns) >= 2:
+        summary["annualized_volatility"] = stdev(net_returns) * sqrt(252)
+        if benchmark is not None:
+            active = [row["net_return"] - row["benchmark_return"] for row in daily[1:]]
+            tracking_error = stdev(active)
+            summary["annualized_tracking_error"] = tracking_error * sqrt(252)
+            if tracking_error:
+                summary["annualized_information_ratio"] = mean(active) / tracking_error * sqrt(252)
     return dict(config=asdict(config), summary=summary, daily=daily, trades=trades,
                 adjustments=adjustments, orders=orders, holdings=holdings)

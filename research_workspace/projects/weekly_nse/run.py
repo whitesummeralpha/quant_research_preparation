@@ -43,7 +43,8 @@ def save(output, result, bars, targets, benchmark, metadata):
     tables = {
         "daily": tuple(result["daily"][0]),
         "trades": ("decision_session", "session", "symbol", "ordered_quantity",
-                   "filled_quantity", "price", "notional", "cost", "cash_after"),
+                   "filled_quantity", "price", "notional", "cost", "cash_after",
+                   "reference_open", "slippage_cost"),
         "orders": ("decision_session", "session", "status"),
         "holdings": ("session", "symbol", "quantity", "close"),
         "adjustments": ("decision_session", "symbol", "proposed_weight", "approved_weight"),
@@ -75,6 +76,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path(".backtest-cache"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cost-bps", type=float, nargs="+")
+    parser.add_argument("--slippage-bps", type=float, nargs="+")
     args = parser.parse_args()
     settings = json.loads(args.config.read_text(encoding="utf-8"))
     symbols = settings["symbols"]
@@ -117,11 +119,17 @@ def main():
                     source=str(args.bars) if args.bars else "synthetic" if args.synthetic else "NSE UDiFF CM EQ",
                     code_sha256={file.name: hashlib.sha256(file.read_bytes()).hexdigest()
                                  for file in source_files})
+    engine_settings = settings["engine"].copy()
+    default_slippage = engine_settings.pop("slippage_bps", 0)
     for rate in args.cost_bps or settings["cost_bps"]:
-        config = Config(**settings["engine"], cost_bps=rate)
-        result = run(bars, targets, sessions, config, benchmark=benchmark)
-        save(args.output / f"{rate:g}bps", result, bars, targets, benchmark, metadata)
-        print(f"{rate:g} bps {json.dumps(result['summary'])}")
+        for slippage in args.slippage_bps or [default_slippage]:
+            config = Config(**engine_settings, cost_bps=rate, slippage_bps=slippage)
+            result = run(bars, targets, sessions, config, benchmark=benchmark)
+            scenario = f"{rate:g}bps"
+            if slippage or args.slippage_bps:
+                scenario += f"-{slippage:g}bps-slippage"
+            save(args.output / scenario, result, bars, targets, benchmark, metadata)
+            print(f"{scenario} {json.dumps(result['summary'])}")
 
 
 if __name__ == "__main__":
