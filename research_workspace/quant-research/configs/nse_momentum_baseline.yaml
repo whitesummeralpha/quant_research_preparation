@@ -1,0 +1,19 @@
+data_root: data
+start: '2018-01-01'
+end: '2025-12-31'
+region: IN
+factor: momentum
+lookback: 20
+weighting: long_only
+top_n: 15
+rebalance: weekly
+execution: next_open
+max_weight: 0.10
+min_adv_20d_inr: 50000000
+initial_cash_inr: 10000000
+cost_bps: 15
+cost_sensitivity_bps: [0, 10, 15, 25, 40]
+opening_time: '09:15'
+# Local NSE opening time for special sessions when a fill falls on that date.
+opening_overrides: {}
+quantiles: 5

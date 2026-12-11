@@ -123,6 +123,31 @@ are written. UK quotes in pence use an explicit 0.01 multiplier.
 
 ## Optional research example
 
+### NSE weekly momentum baseline
+
+From this directory, with the report dependencies installed, run:
+
+```sh
+python run_experiment.py --config configs/nse_momentum_baseline.yaml
+```
+
+The config starts with INR 10 million, ranks 20-session adjusted returns at
+each completed week's final published NSE close, and buys up to 15 eligible
+names at the next published open. Targets are equal-weighted up to 10%.
+The engine prices fractional shares on the adjusted basis, applies a flat
+15 bps one-way fee, and marks equity at adjusted close. The fill timestamp
+uses the configured regular open unless a special-session override is supplied.
+
+The report includes the trade ledger, daily holdings and equity, a log of
+blocked or scaled orders, an equal-weight benchmark of the same eligible
+universe, fee sensitivity, year-by-year attribution, and HTML reports.
+`input_manifest.json` records the hashes of the NSE Parquet inputs.
+The engine requires an adjusted open for a fill. The published history has
+uneven backfill coverage and is subject to listing and survivorship bias.
+For Actions, use `configs/nse_momentum_baseline.yaml` with region `IN`.
+
+### Factor experiments
+
 On GitHub, open **Actions → Run equity backtest → Run workflow** and select a
 config and region list. Results are downloadable for 30 days. Setting
 `commit_results` also publishes metrics and the Markdown summary to Git.

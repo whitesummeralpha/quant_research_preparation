@@ -64,5 +64,26 @@ def portfolio_summary(daily: pl.DataFrame) -> dict[str, float | int | None]:
         "longest_drawdown_sessions": longest,
         "turnover": daily["turnover"].sum(),
         "mean_daily_turnover": mean(daily["turnover"].to_list()) if returns else 0,
+        "annual_turnover": daily["turnover"].sum() * 252 / len(daily),
         "modeled_cost": daily["cost"].sum(),
     }
+
+
+def benchmark_exposure(strategy: pl.DataFrame, benchmark: pl.DataFrame) -> dict:
+    aligned = strategy.select("date", "net_return").join(
+        benchmark.select("date", pl.col("net_return").alias("benchmark")), on="date",
+        how="inner", validate="1:1",
+    )
+    x, y = aligned["benchmark"].to_list(), aligned["net_return"].to_list()
+    beta = alpha = r_squared = None
+    if len(x) >= 2:
+        mx, my = mean(x), mean(y)
+        xx = sum((value - mx) ** 2 for value in x)
+        yy = sum((value - my) ** 2 for value in y)
+        xy = sum((a - mx) * (b - my) for a, b in zip(x, y, strict=True))
+        if xx:
+            beta = xy / xx
+            alpha = (my - beta * mx) * 252
+            if yy:
+                r_squared = min(1.0, xy ** 2 / (xx * yy))
+    return dict(observations=len(x), beta=beta, annualized_alpha=alpha, r_squared=r_squared)

@@ -43,7 +43,8 @@ def table(records: list[dict]) -> str:
 
 
 def _reports(output: Path, daily: pl.DataFrame, portfolio: dict, decay: pl.DataFrame,
-             spread: pl.DataFrame, warnings: list[str], title: str) -> None:
+             spread: pl.DataFrame, warnings: list[str], title: str,
+             benchmark: pl.DataFrame | None = None) -> None:
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
@@ -53,8 +54,12 @@ def _reports(output: Path, daily: pl.DataFrame, portfolio: dict, decay: pl.DataF
 
     returns = pd.Series(daily["net_return"].to_list(), index=pd.DatetimeIndex(
         daily["timestamp"].to_list()).tz_localize(None), name=title)
+    comparison = None
+    if benchmark is not None:
+        comparison = pd.Series(benchmark["net_return"].to_list(), index=pd.DatetimeIndex(
+            benchmark["timestamp"].to_list()).tz_localize(None), name="Equal-weight NSE universe")
     tear_path = output / "tearsheet.html"
-    qs.reports.html(returns, output=str(tear_path), title=title, figfmt="svg")
+    qs.reports.html(returns, benchmark=comparison, output=str(tear_path), title=title, figfmt="svg")
     offline_html = re.sub(r'<link\b[^>]*rel=["\']shortcut icon["\'][^>]*>', "",
                           tear_path.read_text(encoding="utf-8"), flags=re.I)
     tear_path.write_text(offline_html, encoding="utf-8")
@@ -95,8 +100,72 @@ def _reports(output: Path, daily: pl.DataFrame, portfolio: dict, decay: pl.DataF
     (output / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
 
 
+def _run_nse_report(config: dict, output_dir: Path | None) -> dict:
+    from backtest.nse_baseline import run_nse
+
+    result = run_nse(config)
+    ledger, benchmark = result["strategy"], result["benchmark"]
+    output = output_dir or (Path("experiments") / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}_nse_momentum")
+    output.mkdir(parents=True, exist_ok=False)
+    features = result["features"]
+    ic, decay = factor_diagnostics(forward_returns(features, HORIZONS), HORIZONS, config["quantiles"])
+    spread = (ic.filter((pl.col("horizon") == 1) & pl.col("top_bottom_spread").is_not_null())
+              .sort("region", "timestamp").with_columns(
+                  ((1 + pl.col("top_bottom_spread")).cum_prod().over("region") - 1).alias("cumulative_spread")
+              ))
+    for name, frame in {
+        "trades": ledger.trades, "daily_holdings": ledger.holdings, "daily": ledger.daily,
+        "limits": ledger.limits, "benchmark_daily": benchmark.daily,
+        "benchmark_trades": benchmark.trades, "benchmark_limits": benchmark.limits,
+        "cost_sensitivity": pl.DataFrame(result["sensitivity"]),
+        "subperiod_stability": pl.DataFrame(result["stability"]),
+        "factor_diagnostics": ic, "ic_decay": decay, "quantile_spread": spread,
+    }.items():
+        frame.write_csv(output / f"{name}.csv")
+    notes = [
+        "Weekly decisions use the last published NSE session of each completed week. "
+        "Orders are sized and filled at the next published session open on the adjusted price basis.",
+        "The position cap applies to target weights sized at opening equity. "
+        "Realized close weights can drift. Trades use fractional adjusted shares.",
+        "The benchmark equal-weights the same eligible universe at the same weekly rebalance dates "
+        "and cost rate. Missing adjusted opening quotes block trades. When a close is also missing, "
+        "held positions keep their last mark.",
+        "Cost tiers are one-way scenario assumptions. Gross metrics come from a separate zero-cost "
+        "replay. Alpha is the daily OLS intercept annualized by 252.",
+    ]
+    portfolio = {"IN momentum": portfolio_summary(ledger.daily),
+                 "IN equal weight": result["benchmark_summary"]}
+    _reports(output, ledger.daily, portfolio, decay, spread, notes,
+             "NSE weekly 20-day momentum", benchmark=benchmark.daily)
+    summary = result["summary"]
+    with (output / "summary.md").open("a", encoding="utf-8") as file:
+        file.write("\n## Execution and risk\n\n")
+        file.write(f"- Filled trades **{summary['trades']:,}**\n")
+        file.write(f"- Costs **INR {summary['transaction_cost_inr']:,.2f}**\n")
+        file.write(f"- Beta **{cell(summary['beta'])}** • annualized alpha **{cell(summary['annualized_alpha'])}**\n")
+        file.write(f"- Max realized close weight **{summary['max_realized_weight']:.2%}**\n")
+        file.write(f"- Mean effective number of invested positions **{cell(summary['mean_effective_bets'])}**\n")
+    with (output / "alpha_diagnostics.html").open("a", encoding="utf-8") as file:
+        file.write(f"<h2>Risk and execution</h2>{table([summary])}"
+                   f"<h2>Fee sensitivity</h2>{table(result['sensitivity'])}"
+                   f"<h2>Calendar-year stability</h2>{table(result['stability'])}")
+    payload = dict(settings=config, regions=["IN"], output=str(output), portfolio=portfolio,
+                   risk=summary, cost_sensitivity=result["sensitivity"],
+                   subperiod_stability=result["stability"], warnings=notes)
+    (output / "input_manifest.json").write_text(
+        json.dumps(result["inputs"], indent=2) + "\n", encoding="utf-8",
+    )
+    (output / "metrics.json").write_text(json.dumps(payload, indent=2, default=str, allow_nan=False) + "\n",
+                                         encoding="utf-8")
+    return payload
+
+
 def run(config_path: Path, regions: str | None = None, output_dir: Path | None = None) -> dict:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if config.get("execution") == "next_open":
+        if regions and regions.upper() != "ALL" and {item.strip().upper() for item in regions.split(",")} != {"IN"}:
+            raise ValueError("This baseline supports only the IN region")
+        return _run_nse_report(config, output_dir)
     start = date.fromisoformat(str(config["start"]))
     end = date.fromisoformat(str(config["end"]))
     lookback = int(config["lookback"])
