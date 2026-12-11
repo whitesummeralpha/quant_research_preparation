@@ -48,3 +48,23 @@ def test_next_open_split_cap_cost_and_pnl_to_the_penny():
     assert checked["check"].fill_null(0).to_list() == pytest.approx(
         checked["daily_pnl_net"].to_list(), abs=0.005,
     )
+
+
+@pytest.mark.parametrize(("haircut","proceeds"), [(0,500),(.5,250),(1,0)])
+def test_terminal_exit_does_not_credit_cash_before_fifth_missing_session(haircut, proceeds):
+    dates = [date(2025, 1, 6) + timedelta(days=i) for i in (0,1,2,3,4,7,8,9,10)]
+    rows = [dict(session=day, symbol=symbol, open=10, raw_close=10, adj_close=10)
+            for i, day in enumerate(dates) for symbol in ("A", "B")
+            if symbol == "B" or i < 3]
+    result = simulate_ledger(pl.DataFrame(rows), {dates[0]: Decision({"A": .5}, {})},
+                             cost_bps=15, initial_cash=1000, exchange_tz="Asia/Kolkata",
+                             opening_time=time(9,15), terminal_missing_sessions=5,
+                             delisting_haircut=haircut)
+    trade, = result.trades.filter(pl.col("event")=="DELIST_OR_MERGER").to_dicts()
+    assert trade["execution_date"] == dates[7]
+    assert trade["reference_price_date"] == dates[2]
+    assert trade["last_close"] == 10
+    assert trade["traded_notional"] == proceeds
+    assert trade["transaction_cost"] == pytest.approx(proceeds * .0015)
+    assert result.daily["cash"][6] == pytest.approx(499.25)
+    assert result.daily["net_asset_value"][-1] == pytest.approx(499.25+proceeds*.9985)

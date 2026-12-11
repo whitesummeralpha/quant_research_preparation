@@ -1,0 +1,21 @@
+data_root: data
+pit_db: data/nse_pit.duckdb
+start: '2015-01-01'
+end: '2026-12-11'
+region: IN
+factor: momentum
+lookback: 20
+weighting: long_only
+top_n: 15
+rebalance: weekly
+execution: next_open
+max_weight: 0.10
+min_adv_20d_inr: 0
+initial_cash_inr: 10000000
+cost_bps: 15
+cost_sensitivity_bps: [0, 10, 15, 25, 40]
+opening_time: '09:15'
+opening_overrides: {}
+quantiles: 5
+terminal_missing_sessions: 5
+delisting_haircut: 0.0

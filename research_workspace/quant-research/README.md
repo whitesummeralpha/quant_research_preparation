@@ -146,6 +146,15 @@ The engine requires an adjusted open for a fill. The published history has
 uneven backfill coverage and is subject to listing and survivorship bias.
 For Actions, use `configs/nse_momentum_baseline.yaml` with region `IN`.
 
+For a rebuilt official NSE snapshot, register its DuckDB views and point
+`configs/nse_pit_momentum.yaml` at that database. It uses the dated top-500
+turnover universe and keys custody by persistent security ID. After five
+missing exchange sessions, the ledger books a modeled terminal sale at the
+last adjusted close less the configured haircut. The last quoted date and
+the later confirmation date are recorded separately. Modeled exit proceeds
+are available only at confirmation. This rule can also catch a suspension,
+so the transaction flag alone does not certify a delisting or actual proceeds.
+
 ### Factor experiments
 
 On GitHub, open **Actions → Run equity backtest → Run workflow** and select a

@@ -44,11 +44,17 @@ def _price(value) -> bool:
 def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
                     cost_bps: float, initial_cash: float,
                     exchange_tz: str, opening_time: time,
-                    opening_overrides: dict[date, time] | None = None) -> Ledger:
+                    opening_overrides: dict[date, time] | None = None,
+                    delisting_haircut: float = 0.0,
+                    terminal_missing_sessions: int | None = None) -> Ledger:
     if not isfinite(initial_cash) or initial_cash <= 0 or not 0 <= cost_bps < 10_000:
         raise ValueError("Invalid cash or costs")
     if bars.is_empty() or bars.select("session", "symbol").is_duplicated().any():
         raise ValueError("Require a nonempty panel with unique session/symbol keys")
+    if not 0 <= delisting_haircut <= 1 or (
+        terminal_missing_sessions is not None and terminal_missing_sessions < 1
+    ):
+        raise ValueError("Invalid terminal exit settings")
     sessions = sorted(set(bars["session"]))
     if set(decisions) - set(sessions):
         raise ValueError("Decisions must use known sessions")
@@ -60,19 +66,31 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
     rate = cost_bps / 10_000
     positions: dict[str, float] = {}
     marks: dict[str, float] = {}
+    mark_dates: dict[str, date] = {}
+    last_seen: dict[str, int] = {}
+    identities: dict[str, tuple[str, str | None]] = {}
     pending = None
     daily, trades, holdings, audits = [], [], [], []
-    bar_groups = bars.select("session", "symbol", "open", "raw_close", "adj_close").sort(
+    identity_columns = [column for column in ("display_symbol", "isin") if column in bars.columns]
+    orderable = {symbol for decision in decisions.values() for symbol in decision.weights}
+    bar_groups = bars.filter(pl.col("symbol").is_in(sorted(orderable))).select(
+        "session", "symbol", "open", "raw_close", "adj_close", *identity_columns).sort(
         "session", "symbol").partition_by("session", as_dict=True)
     tz = ZoneInfo(exchange_tz)
     overrides = opening_overrides or {}
-    for day in sessions:
-        day_bars = {row["symbol"]: row for row in bar_groups[(day,)].iter_rows(named=True)}
+    for session_number, day in enumerate(sessions):
+        group = bar_groups.get((day,))
+        day_bars = {row["symbol"]: row for row in group.iter_rows(named=True)} if group is not None else {}
         opening = {symbol: row["open"] * row["adj_close"] / row["raw_close"]
                    for symbol, row in day_bars.items()
                    if all(_price(row[key]) for key in ("open", "raw_close", "adj_close"))}
         old = positions.copy()
+        for symbol in day_bars:
+            last_seen[symbol] = session_number
+            row = day_bars[symbol]
+            identities[symbol] = row.get("display_symbol", symbol), row.get("isin")
         fills: dict[str, float] = {}
+        terminal_pnl: dict[str, float] = {}
         fees: dict[str, float] = defaultdict(float)
         traded = 0.0
         opening_equity = cash + sum(qty * opening.get(symbol, marks[symbol])
@@ -118,12 +136,35 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
                 fills[symbol] = quantity
                 fees[symbol] = fee
                 trades.append(dict(timestamp=timestamp, signal_date=signal_session,
-                                   execution_date=day, symbol=symbol, side="BUY" if quantity > 0 else "SELL",
+                                   execution_date=day, symbol=identities[symbol][0],
+                                   security_id=symbol, isin=identities[symbol][1],
+                                   side="BUY" if quantity > 0 else "SELL",
                                    target_weight=decision.weights.get(symbol, 0.0), exec_price=price,
                                    quantity=abs(quantity), traded_notional=notional, transaction_cost=fee,
                                    limit_applied=symbol in limits or cash_limited, cash_after=cash))
         if cash < -1e-7:
             raise ValueError(f"{day}: negative cash")
+        if terminal_missing_sessions is not None:
+            for symbol in sorted(list(positions)):
+                if session_number - last_seen[symbol] < terminal_missing_sessions:
+                    continue
+                quantity = positions.pop(symbol)
+                mark = marks[symbol]
+                price = mark * (1 - delisting_haircut)
+                notional = price * quantity
+                fee = notional * rate
+                cash += notional - fee
+                traded += notional
+                fees[symbol] += fee
+                terminal_pnl[symbol] = (price - mark) * quantity
+                trades.append(dict(
+                    timestamp=datetime.combine(day, time(15, 30), tzinfo=tz).astimezone(UTC),
+                    signal_date=None, execution_date=day, symbol=identities[symbol][0],
+                    security_id=symbol, isin=identities[symbol][1], side="SELL", target_weight=0.0,
+                    exec_price=price, quantity=quantity, traded_notional=notional,
+                    transaction_cost=fee, limit_applied=False, cash_after=cash, event="DELIST_OR_MERGER",
+                    reference_price_date=mark_dates[symbol], last_close=mark,
+                ))
         gross_pnl = 0.0
         for symbol in sorted(set(old) | set(positions) | set(fills)):
             row = day_bars.get(symbol)
@@ -133,9 +174,13 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
             gross = old.get(symbol, 0.0) * (close - marks.get(symbol, close))
             if symbol in fills:
                 gross += fills[symbol] * (close - opening[symbol])
+            gross += terminal_pnl.get(symbol, 0.0)
             gross_pnl += gross
             marks[symbol] = close
-            holdings.append(dict(date=day, symbol=symbol, shares=positions.get(symbol, 0.0),
+            if row and _price(row["adj_close"]):
+                mark_dates[symbol] = day
+            holdings.append(dict(date=day, symbol=identities[symbol][0], security_id=symbol,
+                                 isin=identities[symbol][1], shares=positions.get(symbol, 0.0),
                                  mark_price=close, market_value=positions.get(symbol, 0.0) * close,
                                  daily_pnl_gross=gross, daily_pnl_net=gross - fees[symbol],
                                  stale_mark=row is None or not _price(row["adj_close"])))
@@ -158,6 +203,7 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
     daily_frame = pl.DataFrame(daily)
     h = pl.DataFrame(holdings, schema={
         "date":pl.Date, "symbol":pl.String, "shares":pl.Float64, "mark_price":pl.Float64,
+        "security_id":pl.String, "isin":pl.String,
         "market_value":pl.Float64, "daily_pnl_gross":pl.Float64, "daily_pnl_net":pl.Float64,
         "stale_mark":pl.Boolean,
     })
@@ -166,7 +212,9 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
     ).drop("net_asset_value").sort("date", "symbol")
     trade_schema = {"timestamp":pl.Datetime("us","UTC"), "signal_date":pl.Date, "execution_date":pl.Date,
                     "symbol":pl.String, "side":pl.String, "target_weight":pl.Float64, "exec_price":pl.Float64,
+                    "security_id":pl.String, "isin":pl.String,
                     "quantity":pl.Float64, "traded_notional":pl.Float64, "transaction_cost":pl.Float64,
-                    "limit_applied":pl.Boolean, "cash_after":pl.Float64}
+                    "limit_applied":pl.Boolean, "cash_after":pl.Float64, "event":pl.String,
+                    "reference_price_date":pl.Date, "last_close":pl.Float64}
     audit_schema = {"signal_date":pl.Date,"execution_date":pl.Date,"symbol":pl.String,"reason":pl.String}
     return Ledger(daily_frame, pl.DataFrame(trades,schema=trade_schema), h, pl.DataFrame(audits,schema=audit_schema))
