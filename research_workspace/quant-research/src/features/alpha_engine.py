@@ -18,12 +18,14 @@ def factors(bars: pl.DataFrame, *, lookback: int = 20,
         "reversal": -momentum,
         "volatility": pl.col("one_day_return").rolling_std(lookback).over("symbol"),
     }[factor]
-    liquidity = (pl.col("raw_close") * pl.col("volume")).rolling_median(20).over("symbol")
+    liquidity = (pl.col("raw_close") * pl.col("volume")).rolling_median(20).shift(1).over("symbol")
+    if "adv_20d" in rows.columns:
+        liquidity = pl.col("adv_20d")
     rows = rows.with_columns(value.alias("factor"), liquidity.alias("median_dollar_volume"))
-    rows = rows.with_columns(
-        (pl.col("median_dollar_volume") >= min_median_dollar_volume)
-        .fill_null(False).alias("in_universe"),
-    )
+    mask = pl.col("median_dollar_volume") >= min_median_dollar_volume
+    if "in_universe" in rows.columns:
+        mask &= pl.col("in_universe")
+    rows = rows.with_columns(mask.fill_null(False).alias("in_universe"))
     eligible = pl.when(pl.col("in_universe")).then(pl.col("factor"))
     cohort = ["region", "timestamp"]
     sd = eligible.std().over(cohort)

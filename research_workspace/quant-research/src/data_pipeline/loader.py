@@ -6,7 +6,7 @@ import sqlite3
 import duckdb
 import polars as pl
 
-from .storage import SCHEMA
+from .storage import SCHEMA, align_schema
 
 
 def load_bars(root: Path, *, region: str | None = None, symbols: list[str] | None = None,
@@ -49,9 +49,9 @@ def load_bars(root: Path, *, region: str | None = None, symbols: list[str] | Non
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with duckdb.connect() as db:
         query = db.sql(
-            "SELECT * FROM read_parquet(?, hive_partitioning=false)" + where
+            "SELECT * FROM read_parquet(?, hive_partitioning=false, union_by_name=true)" + where
             + " ORDER BY symbol, timestamp", params=params,
         )
         to_arrow = getattr(query, "to_arrow_table", None)
         data = to_arrow() if to_arrow is not None else query.fetch_arrow_table()
-    return pl.from_arrow(data).cast(SCHEMA)
+    return align_schema(pl.from_arrow(data))

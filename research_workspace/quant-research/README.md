@@ -71,8 +71,21 @@ conventions can still reflect historical split adjustments. Stooq serves an
 adjusted-only fallback series. Its raw close and volume are deliberately
 null, so those rows cannot pass the raw dollar-volume screen. Tiingo is
 optional and requires an independently eligible account and `TIINGO_TOKEN`.
-The default workflow requires no paid service. Data availability, retention,
-limits, and reuse rights depend on the source.
+The default workflow requires no API key. The US route tries Tiingo, Stooq,
+then Yahoo. Europe and Japan try Stooq when a symbol has a verified Stooq
+mapping, followed by Yahoo. For recent Indian sessions the router downloads
+one NSE cash-equity Bhavcopy per date and combines official raw OHLC and
+volume with Yahoo adjustments. Long India backfills use Yahoo directly.
+The remaining markets use threaded Yahoo batches with a reusable session.
+The router prefers a complete raw-and-adjusted series to an adjusted-only
+fallback. Stooq does not supply raw OHLC or volume through this adapter.
+
+The workflow accepts `TIINGO_API_KEY` for instruments with Tiingo mappings.
+It exposes an optional `JQUANTS_REFRESH_TOKEN` for future integration; no
+J-Quants provider is implemented. Data availability, retention, limits, and
+reuse rights depend on each source. `provider_source` records which feed(s)
+supplied the bar. `currency` identifies the major unit and
+`quote_multiplier` converts native prices into it.
 
 The NSE and Japan feeds accept historical vendor dates with positive volume
 when the configured calendar disagrees. Their UTC close is inferred using
@@ -81,6 +94,29 @@ are logged in SQLite. Recent expected sessions still undergo coverage checks.
 The per-symbol liquidity threshold is in local
 quote units. The UK quote-unit convention can differ by ticker. The sample
 does not use FX conversion or maintain point-in-time index membership.
+
+## Listing inventory and liquidity
+
+Configure thresholds per market in `configs/universe.yaml`. Thresholds are in
+major local currency units. UK symbols quoted in pence use an explicit
+0.01 multiplier. Each market can add a `listings_csv` path relative to the
+configuration with `symbol,yahoo,calendar` fields and optional per-symbol
+overrides. The bundled eight symbols are a verification watchlist. A listing
+inventory from each venue is needed to expand it. Include historical delisted
+listings when they are available from the inventory and price provider.
+
+On backfill and every seven days for pruned symbols, the updater screens
+trailing 60-session median traded value and active days in 252 sessions.
+Screen results and regional counts are stored in SQLite. Previously published
+symbols and symbols shown to have qualified historically are retained to avoid
+erasing their research history. Newly screened symbols without a qualifying
+period are skipped. Bars without usable raw price or volume cannot qualify
+against configured liquidity thresholds.
+
+`adv_20d` at t is the median traded value over the 20 preceding bars.
+`in_universe` also requires the previous bar's price to pass the market floor.
+Projects should consume this stored mask. It does not encode listing membership
+before the vendor's first bar or reconstruct unavailable delisted prices.
 
 ## Optional research example
 

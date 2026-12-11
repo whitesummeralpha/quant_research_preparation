@@ -13,12 +13,16 @@ from .loader import load_bars
 def verify(root: Path, config: Path) -> None:
     start, assets = settings(config)
     bars = load_bars(root)
-    expected = {asset.symbol for asset in assets}
-    if set(bars["symbol"]) != expected:
-        raise ValueError("The published symbols do not match the configured watchlist")
+    configured = {asset.symbol for asset in assets}
     if bars.select("symbol", "timestamp").is_duplicated().any():
         raise ValueError("Duplicate symbol/timestamp keys in the published dataset")
     with closing(sqlite3.connect(root / "metadata.db")) as db:
+        pruned = {row[0] for row in db.execute(
+            "SELECT symbol FROM liquidity_screen WHERE status='pruned'"
+        )}
+        expected = configured - pruned
+        if not expected.issubset(set(bars["symbol"])) or pruned.intersection(bars["symbol"]):
+            raise ValueError("Published symbols do not match the retained watchlist")
         status = db.execute("SELECT status FROM runs ORDER BY started_at DESC LIMIT 1").fetchone()
         if status != ("ok",):
             raise ValueError(f"Latest ingestion did not complete successfully: {status}")
@@ -28,8 +32,8 @@ def verify(root: Path, config: Path) -> None:
         pl.len().alias("rows"), pl.col("session").min().alias("first"),
         pl.col("session").max().alias("last"), pl.col("timestamp").max().alias("latest"),
     ).sort("symbol").iter_rows(named=True):
-        if row["first"].year != start.year:
-            raise ValueError(f"{row['symbol']} does not cover the configured start year")
+        if row["first"].year < start.year:
+            raise ValueError(f"{row['symbol']} precedes the configured start year")
         if row["latest"].isoformat() != watermarks.get(row["symbol"]):
             raise ValueError(f"{row['symbol']} watermark does not match the latest bar")
         print(f"{row['symbol']}: {row['rows']} bars, {row['first']} to {row['last']}")

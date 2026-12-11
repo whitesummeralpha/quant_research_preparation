@@ -1,11 +1,30 @@
 # Explicit venue and vendor mappings. Each symbol is the stable local key.
 start: '2015-01-01'
+# Thresholds are in local major currency units. Set listings_csv to onboard a venue inventory.
+markets:
+  US: {currency: USD, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 2}
+  CA: {currency: CAD, calendar: XTSE, min_storage_adv_60d: 325000, min_tradable_adv_20d: 1300000, min_price: 2}
+  BR: {currency: BRL, calendar: BVMF, min_storage_adv_60d: 1250000, min_tradable_adv_20d: 5000000, min_price: 5}
+  IN: {currency: INR, min_storage_adv_60d: 15000000, min_tradable_adv_20d: 50000000, min_price: 20}
+  JP: {currency: JPY, min_storage_adv_60d: 35000000, min_tradable_adv_20d: 150000000, min_price: 100}
+  EU: {currency: EUR, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
+  DE: {currency: EUR, calendar: XETR, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
+  FR: {currency: EUR, calendar: XPAR, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
+  NL: {currency: EUR, calendar: XAMS, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
+  CH: {currency: CHF, calendar: XSWX, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
+  GB: {currency: GBP, min_storage_adv_60d: 200000, min_tradable_adv_20d: 800000, min_price: 0.50}
+  AU: {currency: AUD, calendar: XASX, min_storage_adv_60d: 400000, min_tradable_adv_20d: 1600000, min_price: 1}
+  HK: {currency: HKD, calendar: XHKG, min_storage_adv_60d: 2000000, min_tradable_adv_20d: 8000000, min_price: 2}
+  SG: {currency: SGD, calendar: XSES, min_storage_adv_60d: 350000, min_tradable_adv_20d: 1350000, min_price: 1}
+  CN: {currency: CNY, calendar: XSHG, min_storage_adv_60d: 2000000, min_tradable_adv_20d: 8000000, min_price: 2}
+  KR: {currency: KRW, calendar: XKRX, min_storage_adv_60d: 350000000, min_tradable_adv_20d: 1400000000, min_price: 1000}
+  TW: {currency: TWD, calendar: XTAI, min_storage_adv_60d: 8000000, min_tradable_adv_20d: 32000000, min_price: 10}
 symbols:
   - {symbol: AAPL, yahoo: AAPL, stooq: aapl.us, tiingo: AAPL, region: US, calendar: XNYS}
   - {symbol: MSFT, yahoo: MSFT, stooq: msft.us, tiingo: MSFT, region: US, calendar: XNYS}
   - {symbol: INFY.NS, yahoo: INFY.NS, region: IN, calendar: XBOM}
   - {symbol: RELIANCE.NS, yahoo: RELIANCE.NS, region: IN, calendar: XBOM}
-  - {symbol: SHEL.L, yahoo: SHEL.L, region: GB, calendar: XLON}
-  - {symbol: AZN.L, yahoo: AZN.L, region: GB, calendar: XLON}
+  - {symbol: SHEL.L, yahoo: SHEL.L, region: GB, calendar: XLON, quote_multiplier: 0.01}
+  - {symbol: AZN.L, yahoo: AZN.L, region: GB, calendar: XLON, quote_multiplier: 0.01}
   - {symbol: '7203.T', yahoo: '7203.T', region: JP, calendar: XTKS}
   - {symbol: '6758.T', yahoo: '6758.T', region: JP, calendar: XTKS}

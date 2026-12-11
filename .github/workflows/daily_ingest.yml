@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/daily_ingest.yml'
+      - 'research_workspace/quant-research/src/**'
 
 permissions:
   contents: write
@@ -29,6 +30,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+      JQUANTS_REFRESH_TOKEN: ${{ secrets.JQUANTS_REFRESH_TOKEN }}
     defaults:
       run:
         shell: bash

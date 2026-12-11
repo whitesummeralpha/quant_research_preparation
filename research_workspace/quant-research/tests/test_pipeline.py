@@ -121,3 +121,43 @@ def test_india_and_japan_historical_sessions_and_unchanged_partition(tmp_path: P
         assert row["exchange_tz"] in {"Asia/Kolkata", "Asia/Calcutta", "Asia/Tokyo"}
         close = (10, 0) if region == "IN" else (6, 0)
         assert (row["timestamp"].hour, row["timestamp"].minute) == close
+
+
+def test_liquidity_uses_only_prior_price_and_volume(tmp_path):
+    from data_pipeline.universe_sync import liquidity_columns
+    from data_pipeline.providers import Instrument
+
+    assert update(tmp_path, [ASSET], SESSIONS[0], "full", [FixtureProvider()], NOW) == {}
+    bars = load_bars(tmp_path)
+    asset = Instrument("AAPL", "AAPL", "US", "XNYS", min_price=2,
+                       min_tradable_adv_20d=1000)
+    t = bars["timestamp"][20]
+    forward = bars.with_columns(
+        pl.when(pl.col("timestamp") >= t).then(0.01).otherwise(pl.col("raw_close")).alias("raw_close"),
+        pl.when(pl.col("timestamp") >= t).then(0.0).otherwise(pl.col("volume")).alias("volume"),
+    )
+    original = liquidity_columns(bars, asset)
+    modified = liquidity_columns(forward, asset)
+    assert original.filter(pl.col("timestamp") <= t).select("adv_20d", "in_universe").equals(
+        modified.filter(pl.col("timestamp") <= t).select("adv_20d", "in_universe")
+    )
+    assert modified["in_universe"][20]
+    assert not modified["in_universe"][21]
+
+
+def test_storage_pruning_and_duckdb_schema(tmp_path):
+    from data_pipeline.storage import SCHEMA
+
+    thin = Instrument("THIN", "THIN", "US", "XNYS", min_storage_adv_60d=5_000_000,
+                      min_tradable_adv_20d=6_000_000, min_price=2)
+    vendor = FixtureProvider()
+    assert update(tmp_path, [ASSET, thin], SESSIONS[0], "full", [vendor], NOW) == {}
+    bars = load_bars(tmp_path)
+    assert bars.schema == SCHEMA
+    assert set(bars["symbol"]) == {"AAPL"}
+    assert not bars.select("symbol", "timestamp").is_duplicated().any()
+    with sqlite3.connect(tmp_path / "metadata.db") as db:
+        assert db.execute("SELECT active_252, status FROM liquidity_screen WHERE symbol='THIN'").fetchone() == (
+            len(SESSIONS), "pruned",
+        )
+        assert db.execute("SELECT retained, pruned FROM liquidity_region_counts").fetchone() == (1, 1)

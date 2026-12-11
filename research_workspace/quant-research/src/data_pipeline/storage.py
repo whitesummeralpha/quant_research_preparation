@@ -10,6 +10,9 @@ SCHEMA = {
     "is_regular_hours": pl.Boolean, "raw_close": pl.Float64,
     "adj_close": pl.Float64, "volume": pl.Float64, "dividend": pl.Float64,
     "split": pl.Float64, "source": pl.String,
+    "adv_20d": pl.Float64, "in_universe": pl.Boolean,
+    "currency": pl.String, "quote_multiplier": pl.Float64,
+    "open": pl.Float64, "high": pl.Float64, "low": pl.Float64, "provider_source": pl.String,
     "observed_at": pl.Datetime("us", "UTC"),
 }
 
@@ -32,6 +35,14 @@ def connect(root: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS watermarks (
             symbol TEXT PRIMARY KEY, timestamp TEXT NOT NULL, source TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS liquidity_screen (
+            symbol TEXT PRIMARY KEY, region TEXT NOT NULL, checked_at TEXT NOT NULL,
+            active_252 INTEGER NOT NULL, adv_60d REAL, status TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS liquidity_region_counts (
+            run_id TEXT, region TEXT, retained INTEGER, pruned INTEGER,
+            PRIMARY KEY (run_id, region)
+        );
         CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL
         );
@@ -40,3 +51,10 @@ def connect(root: Path) -> sqlite3.Connection:
         );
     """)
     return db
+
+
+
+def align_schema(frame: pl.DataFrame) -> pl.DataFrame:
+    missing = [pl.lit(None, dtype=dtype).alias(name) for name, dtype in SCHEMA.items()
+               if name not in frame.columns]
+    return frame.with_columns(missing).select(*SCHEMA).cast(SCHEMA)

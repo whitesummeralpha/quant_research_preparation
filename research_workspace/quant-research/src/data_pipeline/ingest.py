@@ -17,10 +17,10 @@ from filelock import FileLock
 import yaml
 
 from .providers import (
-    BaseDataProvider, Download, Instrument, ProviderError, StooqFallbackProvider,
-    TiingoProvider, YFinanceProvider,
+    BaseDataProvider, Download, Instrument, ProviderError, ProviderRouter,
 )
-from .storage import SCHEMA, connect
+from .storage import SCHEMA, align_schema, connect
+from .universe_sync import instruments, liquidity_columns, storage_screen
 
 OVERLAP = timedelta(days=5)
 VENDOR_HISTORICAL_REGIONS = {"IN", "JP"}
@@ -36,7 +36,7 @@ def _vendor_close(asset: Instrument, session: date, calendar) -> datetime:
 
 def settings(path: Path) -> tuple[date, list[Instrument]]:
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assets = [Instrument(**item) for item in config["symbols"]]
+    assets = instruments(config, path.parent)
     if not assets or len({asset.symbol for asset in assets}) != len(assets):
         raise ValueError("Supply at least one instrument with a unique symbol")
     if any(not re.fullmatch(r"[A-Z]{2,8}", asset.region) for asset in assets):
@@ -63,7 +63,10 @@ def _normalized(asset: Instrument, batch: Download, now: datetime) -> pl.DataFra
         if quote.session in seen:
             raise ValueError(f"{asset.symbol}: duplicate vendor date {day}")
         seen.add(quote.session)
-        prices = [quote.adj_close] if quote.raw_close is None else [quote.adj_close, quote.raw_close]
+        if quote.adj_close is None:
+            raise ValueError(f"{asset.symbol}: adjusted close unavailable on {day}")
+        prices = [price for price in (quote.adj_close, quote.raw_close, quote.open,
+                                     quote.high, quote.low) if price is not None]
         if any(not math.isfinite(price) or price <= 0 for price in prices):
             raise ValueError(f"{asset.symbol}: invalid price on {day}")
         if quote.volume is not None and (not math.isfinite(quote.volume) or quote.volume < 0):
@@ -74,7 +77,9 @@ def _normalized(asset: Instrument, batch: Download, now: datetime) -> pl.DataFra
                          timestamp=timestamp, exchange_tz=str(calendar.tz), is_regular_hours=True,
                          raw_close=quote.raw_close, adj_close=quote.adj_close, volume=quote.volume,
                          dividend=quote.dividend, split=quote.split, source=batch.source,
-                         observed_at=now))
+                         currency=asset.currency, quote_multiplier=asset.quote_multiplier,
+                         open=quote.open, high=quote.high, low=quote.low,
+                         provider_source=quote.provider_source or batch.source, observed_at=now))
     return pl.DataFrame(rows, schema=SCHEMA).sort("timestamp")
 
 
@@ -130,7 +135,8 @@ def _publish(db: sqlite3.Connection, root: Path, run_id: str, old: pl.DataFrame,
         for year in sorted(years):
             entry = db.execute("SELECT path FROM partitions WHERE region=? AND year=?",
                                (asset.region, year)).fetchone()
-            previous = pl.read_parquet(root / entry[0]) if entry else pl.DataFrame(schema=SCHEMA)
+            stored = pl.read_parquet(root / entry[0]) if entry else pl.DataFrame(schema=SCHEMA)
+            previous = align_schema(stored)
             fresh = bars.filter(pl.col("session").dt.year() == year)
             fields = [column for column in SCHEMA if column != "observed_at"]
             unchanged = previous.join(fresh.select(fields), on=fields, how="semi", nulls_equal=True)
@@ -144,7 +150,7 @@ def _publish(db: sqlite3.Connection, root: Path, run_id: str, old: pl.DataFrame,
             merged = pl.concat([existing, fresh]).sort("symbol", "timestamp")
             relative = Path("processed") / "1d" / asset.region / f"year={year}" / "data.parquet"
             destination = root / relative
-            if entry and entry[0] == relative.as_posix() and merged.equals(previous):
+            if entry and entry[0] == relative.as_posix() and stored.columns == list(SCHEMA) and merged.equals(previous):
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
             if entry:
@@ -196,6 +202,13 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
             for asset in assets:
                 watermark = db.execute("SELECT timestamp FROM watermarks WHERE symbol=?",
                                        (asset.symbol,)).fetchone()
+                if mode == "incremental" and not watermark:
+                    screened = db.execute(
+                        "SELECT checked_at FROM liquidity_screen WHERE symbol=? AND status='pruned'",
+                        (asset.symbol,),
+                    ).fetchone()
+                    if screened and now - datetime.fromisoformat(screened[0]) < timedelta(days=7):
+                        continue
                 begin = start
                 if mode == "incremental" and watermark:
                     begin = max(start, datetime.fromisoformat(watermark[0]).date() - OVERLAP)
@@ -216,19 +229,26 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
                             if not old.is_empty():
                                 source_changed = old["source"][-1] != batch.source
                                 revised = _revised(old, fresh)
-                                replace |= source_changed or revised
-                                if source_changed or revised:
+                                schema_upgrade = old["provider_source"].null_count() == old.height
+                                replace |= source_changed or revised or schema_upgrade
+                                if source_changed or revised or schema_upgrade:
                                     with db:
                                         db.execute("INSERT INTO events VALUES (?,?,?,?)",
                                                    (run_id, asset.symbol, "repair",
-                                                    "source changed" if source_changed else "adjustment changed"))
+                                                    "source changed" if source_changed else
+                                                    "adjustment changed" if revised else "provider schema upgrade"))
                                     if begin != start:
-                                        provider = next(p for p in providers if p.name == batch.source)
-                                        batch = _download([provider], [asset], start, end).get(asset.symbol)
+                                        candidates = [p for p in providers if p.name == batch.source] or providers
+                                        source = batch.source
+                                        batch = _download(candidates, [asset], start, end).get(asset.symbol)
                                         if not batch:
                                             raise ValueError("Repair download returned no data")
+                                        if batch.source != source:
+                                            raise ValueError("Repair download changed the selected provider")
                                         _archive(root, run_id, asset, batch)
                                         fresh = _normalized(asset, batch, now)
+                                if old["raw_close"].null_count() < old.height and fresh["raw_close"].null_count() == fresh.height:
+                                    raise ValueError("Adjusted-only fallback cannot replace raw-price history")
                                 if replace and old.join(fresh.select("timestamp"), on="timestamp",
                                                         how="anti").height:
                                     raise ValueError("Full refresh would discard existing sessions")
@@ -254,12 +274,31 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
                                        and calendar.session_close(session).to_pydatetime() <= now - timedelta(hours=8)]
                             if missing:
                                 raise ValueError(f"Missing {len(missing)} expected sessions, first {missing[0]}")
-                            _publish(db, root, run_id, old, fresh, asset, replace, now)
+                            history = fresh if replace else pl.concat([
+                                old.join(fresh.select("symbol", "timestamp"),
+                                         on=["symbol", "timestamp"], how="anti"), fresh,
+                            ])
+                            history = liquidity_columns(history, asset)
+                            screen = storage_screen(history, asset, published=not old.is_empty())
+                            status = "retained" if screen.retain else "pruned"
+                            with db:
+                                db.execute("INSERT OR REPLACE INTO liquidity_screen VALUES (?,?,?,?,?,?)",
+                                           (asset.symbol, asset.region, now.isoformat(), screen.active,
+                                            screen.adv, status))
+                            if screen.retain:
+                                # Recompute across year boundaries; _publish skips unchanged partitions.
+                                _publish(db, root, run_id, old, history, asset, True, now)
                         except (ValueError, ProviderError) as exc:
                             failures[asset.symbol] = str(exc)
                             with db:
                                 db.execute("INSERT INTO events VALUES (?,?,?,?)",
                                            (run_id, asset.symbol, "failed", str(exc)))
+            with db:
+                db.execute(
+                    "INSERT INTO liquidity_region_counts "
+                    "SELECT ?, region, sum(status='retained'), sum(status='pruned') "
+                    "FROM liquidity_screen GROUP BY region", (run_id,),
+                )
             completed = True
         finally:
             with db:
@@ -286,8 +325,7 @@ def main() -> None:
             parser.error("Unknown backfill regions: " + ", ".join(sorted(unknown)))
         assets = [asset for asset in assets if asset.region in regions]
         mode = "full"
-    failures = update(args.data_root, assets, args.start_date or start, mode,
-                      [YFinanceProvider(), TiingoProvider(), StooqFallbackProvider()])
+    failures = update(args.data_root, assets, args.start_date or start, mode, [ProviderRouter()])
     for symbol, reason in failures.items():
         print(f"{symbol}: {reason}")
     if failures:
