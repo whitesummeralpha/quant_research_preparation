@@ -68,3 +68,13 @@ def test_terminal_exit_does_not_credit_cash_before_fifth_missing_session(haircut
     assert trade["transaction_cost"] == pytest.approx(proceeds * .0015)
     assert result.daily["cash"][6] == pytest.approx(499.25)
     assert result.daily["net_asset_value"][-1] == pytest.approx(499.25+proceeds*.9985)
+
+
+def test_integer_starting_cash_keeps_precision_after_long_warmup():
+    days = [date(2025, 1, 1) + timedelta(days=i) for i in range(128)]
+    bars = pl.DataFrame([dict(session=day, symbol="A", open=10, raw_close=10, adj_close=10)
+                         for day in days])
+    replay = simulate_ledger(bars, {days[-2]: Decision({"A": 0.5}, {})}, cost_bps=15,
+                             initial_cash=1000, exchange_tz="Asia/Kolkata", opening_time=time(9, 15))
+    assert replay.daily["net_asset_value"][-1] == pytest.approx(999.25)
+    assert replay.daily["cash"][-1] == pytest.approx(499.25)

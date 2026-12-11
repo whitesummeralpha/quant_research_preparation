@@ -62,7 +62,7 @@ def simulate_ledger(bars: pl.DataFrame, decisions: dict[date, Decision], *,
            any(not isfinite(w) or w < 0 for w in item.weights.values())
            for item in decisions.values()):
         raise ValueError("Decisions must be nonnegative and unlevered")
-    cash = previous = initial_cash
+    cash = previous = float(initial_cash)
     rate = cost_bps / 10_000
     positions: dict[str, float] = {}
     marks: dict[str, float] = {}
