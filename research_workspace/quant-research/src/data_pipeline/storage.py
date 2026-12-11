@@ -43,6 +43,12 @@ def connect(root: Path) -> sqlite3.Connection:
             run_id TEXT, region TEXT, retained INTEGER, pruned INTEGER,
             PRIMARY KEY (run_id, region)
         );
+        CREATE TABLE IF NOT EXISTS listing_inventory (
+            region TEXT NOT NULL, symbol TEXT NOT NULL, yahoo TEXT NOT NULL,
+            last_seen TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            checked_at TEXT, error TEXT,
+            PRIMARY KEY (region, symbol)
+        );
         CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL
         );

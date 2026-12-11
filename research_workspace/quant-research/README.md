@@ -101,9 +101,14 @@ Configure thresholds per market in `configs/universe.yaml`. Thresholds are in
 major local currency units. UK symbols quoted in pence use an explicit
 0.01 multiplier. Each market can add a `listings_csv` path relative to the
 configuration with `symbol,yahoo,calendar` fields and optional per-symbol
-overrides. The bundled eight symbols are a verification watchlist. A listing
-inventory from each venue is needed to expand it. Include historical delisted
-listings when they are available from the inventory and price provider.
+overrides. The bundled symbols seed the initial watchlist. GitHub Actions
+also refreshes the current NSE equity and US Nasdaq Trader inventories,
+recording every supported candidate in SQLite. Each run backfills up to 12
+candidates per market. Symbols passing the storage screen join daily
+ingestion automatically; failed or pruned candidates are retried after seven
+days. Removed listings retain their published history. These directories
+cover currently listed issues and do not reconstruct historical delistings.
+UK and Japan continue to use the seed list until their inventories are added.
 
 On backfill and every seven days for pruned symbols, the updater screens
 trailing 60-session median traded value and active days in 252 sessions.

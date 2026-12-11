@@ -56,6 +56,8 @@ jobs:
           BACKFILL_REGION: ${{ inputs.backfill_region }}
           START_DATE: ${{ inputs.start_date }}
         run: python -m data_pipeline.ingest --backfill-region "$BACKFILL_REGION" --start-date "$START_DATE"
+      - name: Discover exchange listings and admit candidates
+        run: python -m data_pipeline.listing_discovery
       - name: Update the watchlist
         run: python -m data_pipeline.ingest --mode incremental
       - name: Verify Parquet and SQLite

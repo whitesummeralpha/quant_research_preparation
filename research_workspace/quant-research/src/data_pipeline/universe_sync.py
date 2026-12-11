@@ -38,6 +38,25 @@ def instruments(config: dict, directory: Path) -> list[Instrument]:
     return assets
 
 
+def enrolled_instruments(config_path: Path, root: Path) -> list[Instrument]:
+    """Load catalogue entries only after their historical data passed admission."""
+    from contextlib import closing
+
+    import yaml
+
+    from .storage import connect
+
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    existing = {asset.symbol for asset in instruments(config, config_path.parent)}
+    with closing(connect(root)) as db:
+        rows = db.execute(
+            "SELECT region, symbol, yahoo FROM listing_inventory WHERE status='admitted' ORDER BY region, symbol"
+        ).fetchall()
+    new = [{"region": region, "symbol": symbol, "yahoo": yahoo}
+           for region, symbol, yahoo in rows if symbol not in existing]
+    return instruments({"markets": config.get("markets", {}), "symbols": new}, config_path.parent)
+
+
 def liquidity_columns(bars: pl.DataFrame, asset: Instrument) -> pl.DataFrame:
     bars = bars.sort("symbol", "timestamp")
     price = pl.col("raw_close") * asset.quote_multiplier

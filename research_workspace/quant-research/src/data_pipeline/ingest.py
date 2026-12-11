@@ -20,7 +20,7 @@ from .providers import (
     BaseDataProvider, Download, Instrument, ProviderError, ProviderRouter,
 )
 from .storage import SCHEMA, align_schema, connect
-from .universe_sync import instruments, liquidity_columns, storage_screen
+from .universe_sync import enrolled_instruments, instruments, liquidity_columns, storage_screen
 
 OVERLAP = timedelta(days=5)
 VENDOR_HISTORICAL_REGIONS = {"IN", "JP"}
@@ -317,6 +317,7 @@ def main() -> None:
     parser.add_argument("--data-root", type=Path, default=Path("data"))
     args = parser.parse_args()
     start, assets = settings(args.config)
+    assets.extend(enrolled_instruments(args.config, args.data_root))
     mode = args.mode
     if args.backfill_region:
         regions = {item.strip().upper() for item in args.backfill_region.split(",")}

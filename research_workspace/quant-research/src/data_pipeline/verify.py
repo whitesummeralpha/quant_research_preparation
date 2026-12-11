@@ -8,10 +8,12 @@ import polars as pl
 
 from .ingest import settings
 from .loader import load_bars
+from .universe_sync import enrolled_instruments
 
 
 def verify(root: Path, config: Path) -> None:
     start, assets = settings(config)
+    assets.extend(enrolled_instruments(config, root))
     bars = load_bars(root)
     configured = {asset.symbol for asset in assets}
     if bars.select("symbol", "timestamp").is_duplicated().any():

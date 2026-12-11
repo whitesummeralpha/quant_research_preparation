@@ -1,11 +1,12 @@
 # Explicit venue and vendor mappings. Each symbol is the stable local key.
 start: '2015-01-01'
+discover_regions: [IN, US]
 # Thresholds are in local major currency units. Set listings_csv to onboard a venue inventory.
 markets:
-  US: {currency: USD, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 2}
+  US: {currency: USD, calendar: XNYS, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 2}
   CA: {currency: CAD, calendar: XTSE, min_storage_adv_60d: 325000, min_tradable_adv_20d: 1300000, min_price: 2}
   BR: {currency: BRL, calendar: BVMF, min_storage_adv_60d: 1250000, min_tradable_adv_20d: 5000000, min_price: 5}
-  IN: {currency: INR, min_storage_adv_60d: 15000000, min_tradable_adv_20d: 50000000, min_price: 20}
+  IN: {currency: INR, calendar: XBOM, min_storage_adv_60d: 15000000, min_tradable_adv_20d: 50000000, min_price: 20}
   JP: {currency: JPY, min_storage_adv_60d: 35000000, min_tradable_adv_20d: 150000000, min_price: 100}
   EU: {currency: EUR, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
   DE: {currency: EUR, calendar: XETR, min_storage_adv_60d: 250000, min_tradable_adv_20d: 1000000, min_price: 1}
