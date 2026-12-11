@@ -161,3 +161,20 @@ def test_storage_pruning_and_duckdb_schema(tmp_path):
             len(SESSIONS), "pruned",
         )
         assert db.execute("SELECT retained, pruned FROM liquidity_region_counts").fetchone() == (1, 1)
+
+
+def test_incremental_vendor_omission_preserves_previously_published_session(tmp_path):
+    class OmittingProvider(FixtureProvider):
+        def fetch(self, instruments, start, end):
+            batches = super().fetch(instruments, start, end)
+            return {symbol: Download(batch.source,
+                                     [row for row in batch.quotes if row.session != SESSIONS[-1]],
+                                     batch.payload, batch.extension)
+                    for symbol, batch in batches.items()}
+
+    start = SESSIONS[0]
+    assert update(tmp_path, [ASSET], start, "full", [FixtureProvider()], NOW) == {}
+    original = load_bars(tmp_path)
+    assert update(tmp_path, [ASSET], start, "incremental", [OmittingProvider()],
+                  NOW + timedelta(minutes=1)) == {}
+    assert load_bars(tmp_path).equals(original)

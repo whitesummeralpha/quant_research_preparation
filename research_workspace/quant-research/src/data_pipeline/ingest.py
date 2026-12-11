@@ -270,6 +270,8 @@ def update(root: Path, assets: list[Instrument], start: date, mode: str,
                                                (run_id, asset.symbol, "vendor_sessions_inferred_close",
                                                 ",".join(day.isoformat() for day in atypical)))
                             received = set(fresh["session"])
+                            if not replace:
+                                received.update(old["session"])
                             missing = [session.date() for session in expected if session.date() not in received
                                        and calendar.session_close(session).to_pydatetime() <= now - timedelta(hours=8)]
                             if missing:
