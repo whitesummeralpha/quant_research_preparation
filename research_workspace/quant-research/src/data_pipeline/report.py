@@ -12,9 +12,7 @@ import sqlite3
 import ssl
 from zoneinfo import ZoneInfo
 
-import polars as pl
-
-from .loader import load_bars
+from .loader import coverage
 
 
 def _has_table(db, name: str) -> bool:
@@ -23,7 +21,7 @@ def _has_table(db, name: str) -> bool:
 
 
 def snapshot(root: Path) -> dict:
-    bars = load_bars(root)
+    rows, duplicates = coverage(root)
     manifest = root / "metadata.db"
     inventory, events = {}, []
     started, status = "", "unavailable"
@@ -44,17 +42,13 @@ def snapshot(root: Path) -> dict:
                                   "FROM events e JOIN runs r ON r.id=e.run_id "
                                   "WHERE e.status IN ('failed','repair','coverage_warning') ORDER BY r.started_at"
                               )]
-    provider = (pl.coalesce("provider_source", "source") if "provider_source" in bars.columns
-                else pl.col("source"))
-    symbols = {f"{row['region']}/{row['symbol']}": row for row in
-               bars.sort("timestamp").group_by("region", "symbol").agg(
-                   pl.len().alias("rows"), pl.col("session").max().cast(pl.String).alias("last"),
-                   pl.col("observed_at").max().cast(pl.String).alias("observed_at"),
-                   provider.last().alias("provider"),
-               ).to_dicts()}
+    symbols = {f"{row['region']}/{row['symbol']}": {
+        **row, "first": row["first"].isoformat(), "last": row["last"].isoformat(),
+        "latest": row["latest"].isoformat(),
+        "observed_at": row["observed_at"].isoformat() if row["observed_at"] else None,
+    } for row in rows}
     return dict(captured_at=datetime.now(UTC).isoformat(), latest_run=started, status=status,
-                rows=bars.height, zero_duplicates=bool(bars.height)
-                and not bars.select("symbol", "timestamp").is_duplicated().any(),
+                rows=sum(row["rows"] for row in rows), zero_duplicates=bool(rows) and not duplicates,
                 symbols=symbols, inventory=inventory, events=events)
 
 

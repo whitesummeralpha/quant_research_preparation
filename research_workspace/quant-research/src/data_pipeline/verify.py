@@ -1,42 +1,38 @@
 """Validate the published daily dataset and its SQLite manifest before pushing."""
 import argparse
+from datetime import UTC
 from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-import polars as pl
-
 from .ingest import settings
-from .loader import load_bars
+from .loader import coverage
 from .universe_sync import enrolled_instruments
 
 
 def verify(root: Path, config: Path) -> None:
     start, assets = settings(config)
     assets.extend(enrolled_instruments(config, root))
-    bars = load_bars(root)
+    rows, duplicates = coverage(root)
     configured = {asset.symbol for asset in assets}
-    if bars.select("symbol", "timestamp").is_duplicated().any():
+    if duplicates:
         raise ValueError("Duplicate symbol/timestamp keys in the published dataset")
     with closing(sqlite3.connect(root / "metadata.db")) as db:
-        if not configured.issubset(set(bars["symbol"])):
+        if not configured.issubset({row["symbol"] for row in rows}):
             raise ValueError("Published bars are missing a configured or admitted symbol")
-        expected = set(bars["symbol"])
+        expected = {row["symbol"] for row in rows}
         status = db.execute("SELECT status FROM runs ORDER BY started_at DESC LIMIT 1").fetchone()
         if status != ("ok",):
             raise ValueError(f"Latest ingestion did not complete successfully: {status}")
         watermarks = dict(db.execute("SELECT symbol, timestamp FROM watermarks"))
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    for row in bars.group_by("symbol").agg(
-        pl.len().alias("rows"), pl.col("session").min().alias("first"),
-        pl.col("session").max().alias("last"), pl.col("timestamp").max().alias("latest"),
-    ).sort("symbol").iter_rows(named=True):
+    for row in rows:
         if row["first"].year < start.year:
             raise ValueError(f"{row['symbol']} precedes the configured start year")
-        if row["latest"].isoformat() != watermarks.get(row["symbol"]):
+        if row["latest"].astimezone(UTC).isoformat() != watermarks.get(row["symbol"]):
             raise ValueError(f"{row['symbol']} watermark does not match the latest bar")
         print(f"{row['symbol']}: {row['rows']} bars, {row['first']} to {row['last']}")
-    print(f"Verified {bars.height} rows, {len(expected)} symbols, and zero duplicate keys")
+    print(f"Verified {sum(row['rows'] for row in rows)} rows, {len(expected)} symbols, and zero duplicate keys")
 
 
 def main() -> None:

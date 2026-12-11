@@ -23,6 +23,7 @@ NSE_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
 NASDAQ_DIRECTORY = "https://www.nasdaqtrader.com/dynamic/SymDir/"
 JPX_URL = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 TIINGO_DIRECTORY = "https://apimedia.tiingo.com/docs/tiingo/daily/supported_tickers.zip"
+US_LISTED_EXCHANGES = {"NASDAQ", "NYSE", "AMEX", "NYSE MKT", "NYSE ARCA", "BATS", "NYSE NAT", "IEX"}
 MARKET_SUFFIXES = {
     "CA": (".TO", ".V", ".CN"), "BR": (".SA",), "GB": (".L",), "DE": (".DE",),
     "FR": (".PA",), "NL": (".AS",), "CH": (".SW",), "HK": (".HK",),
@@ -98,6 +99,7 @@ def delisted_us(start, current: dict[str, str], now: datetime) -> dict[str, str]
         text = archive.read(member).decode("utf-8-sig")
     return {row["ticker"]: row["endDate"][:10] for row in csv.DictReader(StringIO(text))
             if row.get("priceCurrency") == "USD" and row.get("assetType") == "Stock"
+            and row.get("exchange") in US_LISTED_EXCHANGES
             and row["ticker"] not in current and row.get("endDate")
             and start.isoformat() <= row["endDate"][:10] < (now - timedelta(days=14)).date().isoformat()}
 

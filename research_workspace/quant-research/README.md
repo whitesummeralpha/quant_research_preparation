@@ -48,7 +48,7 @@ Departing partition versions are retained in the local ignored `data/.history/`
 directory. Published revisions can be recovered from Git history.
 
 The repository workflow runs daily at 05:30 UTC and can be run manually.
-It checks all eight configured symbols and commits Parquet and SQLite only
+It checks configured and enrolled symbols and commits Parquet and SQLite only
 after DuckDB verification passes. The Actions checkout provides the data
 state for the next run. For a regional rebuild, run:
 
@@ -145,7 +145,8 @@ and an inactive listing is one removed from the monitored current directory.
 equity-experiment --config configs/baseline_momentum.yaml
 ```
 
-The runner evaluates each market on its own session clock and ranks by timestamp and region. Recent bars warm up the rolling
+The runner loads and ranks one market at a time, using its own session clock.
+The weights CSV contains nonzero allocations. Recent bars warm up the rolling
 features. Cross-sectional ranks include only assets meeting the trailing
 20-bar median price-times-volume threshold. Forward labels are computed
 separately for diagnostics. The output includes target weights, daily

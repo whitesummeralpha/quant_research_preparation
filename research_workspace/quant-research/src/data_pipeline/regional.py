@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .ingest import settings, update
 from .listing_discovery import sync
-from .loader import load_bars
+from .loader import coverage
 from .providers import ProviderRouter
 from .storage import connect
 from .universe_sync import enrolled_instruments
@@ -28,11 +28,12 @@ def worker(root: Path, config: Path, region: str, artifact: Path, historical: bo
     if region == "IN" and not historical:
         # Raw bulk admission runs first. Adjusted histories progress separately.
         sync(root, config, 250, selected=region, historical=True)
-    bars = load_bars(root, region=region)
-    if bars.select("symbol", "timestamp").is_duplicated().any():
+    rows, duplicate_count = coverage(root, region)
+    if duplicate_count:
         raise ValueError(f"{region}: duplicate keys in worker output")
     artifact.mkdir(parents=True, exist_ok=True)
-    symbols = bars["symbol"].unique().to_list()
+    symbols = [row["symbol"] for row in rows]
+    count = sum(row["rows"] for row in rows)
     with closing(connect(root)) as db:
         paths = [row[0] for row in db.execute("SELECT path FROM partitions WHERE region=?", (region,))]
         runs = [row[0] for row in db.execute("SELECT id FROM runs") if row[0] not in before]
@@ -43,9 +44,9 @@ def worker(root: Path, config: Path, region: str, artifact: Path, historical: bo
             copyfile(root / path, dest)
         copyfile(root / "metadata.db", artifact / "metadata.db")
     (artifact / "shard.json").write_text(json.dumps(dict(
-        region=region, symbols=symbols, runs=runs, errors=errors, rows=bars.height,
+        region=region, symbols=symbols, runs=runs, errors=errors, rows=count,
     )), encoding="utf-8")
-    print(f"{region}: {len(symbols)} published symbols, {bars.height} rows, {len(errors)} recurring failures")
+    print(f"{region}: {len(symbols)} published symbols, {count} rows, {len(errors)} recurring failures")
 
 
 def merge(root: Path, artifacts: Path, expected: set[str]) -> None:
@@ -117,8 +118,8 @@ def merge(root: Path, artifacts: Path, expected: set[str]) -> None:
                 db.execute("INSERT INTO events VALUES (?,?,?,?)",
                            (run_id, region, "failed", "Regional artifact missing; existing data retained"))
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    bars = load_bars(root)
-    if not seen or bars.is_empty() or bars.select("symbol", "timestamp").is_duplicated().any():
+    rows, duplicate_count = coverage(root)
+    if not seen or not rows or duplicate_count:
         raise ValueError("Global dataset is empty or has duplicate keys")
 
 

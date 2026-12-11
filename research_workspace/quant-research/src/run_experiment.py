@@ -10,7 +10,7 @@ import polars as pl
 import yaml
 
 from backtest.vectorized_engine import build_weights, simulate_listings
-from data_pipeline.loader import load_bars
+from data_pipeline.loader import available_regions, load_bars
 from evaluation.diagnostics import factor_diagnostics, portfolio_summary
 from features.alpha_engine import factors, forward_returns
 
@@ -102,8 +102,7 @@ def run(config_path: Path, regions: str | None = None, output_dir: Path | None =
     lookback = int(config["lookback"])
     warmup = start - timedelta(days=3 * max(lookback, 20))
     root = Path(config["data_root"])
-    bars = load_bars(root, start=warmup, end=end)
-    available = set(bars["region"])
+    available = available_regions(root)
     selection = (regions or config.get("region", "ALL")).upper()
     requested = {r.strip() for r in selection.split(",") if r.strip()}
     if "UK" in requested and "GB" in available and "UK" not in available:
@@ -116,7 +115,9 @@ def run(config_path: Path, regions: str | None = None, output_dir: Path | None =
                 "at the last mark until a new quote arrives; delisting proceeds are not inferred."]
     daily_by_region, weights_by_region, diagnostics, decay_tables = {}, [], [], []
     for region in selected:
-        frame = bars.filter((pl.col("region") == region) & pl.col("adj_close").is_not_null())
+        frame = load_bars(root, region=region, start=warmup, end=end).filter(
+            pl.col("adj_close").is_not_null()
+        )
         if frame.filter(pl.col("session") >= start)["session"].n_unique() < 2:
             warnings.append(f"{region}: fewer than two sessions in the requested dates; omitted.")
             continue
@@ -126,7 +127,8 @@ def run(config_path: Path, regions: str | None = None, output_dir: Path | None =
         period = features.filter(pl.col("session") >= start)
         weights = build_weights(period, config["top_n"], config["weighting"])
         daily_by_region[region] = simulate_listings(period, weights, config["cost_bps"])
-        weights_by_region.append(weights.with_columns(pl.lit(region).alias("region")))
+        weights_by_region.append(weights.filter(pl.col("weight") != 0)
+                                 .with_columns(pl.lit(region).alias("region")))
         ic, decay = factor_diagnostics(forward_returns(period, HORIZONS), HORIZONS, config["quantiles"])
         diagnostics.append(ic)
         decay_tables.append(decay)
