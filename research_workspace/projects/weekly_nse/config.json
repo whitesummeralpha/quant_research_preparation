@@ -1,0 +1,25 @@
+{
+  "symbols": [
+    "INFY",
+    "RELIANCE",
+    "TCS"
+  ],
+  "start": "2025-01-02",
+  "end": "2025-02-14",
+  "closed_sessions": [],
+  "extra_sessions": [
+    "2025-02-01"
+  ],
+  "momentum_picks": 2,
+  "cost_bps": [
+    0,
+    10,
+    25
+  ],
+  "engine": {
+    "initial_cash": 100000,
+    "position_limit": 0.5,
+    "gross_limit": 1,
+    "min_close_notional": 1000000
+  }
+}
