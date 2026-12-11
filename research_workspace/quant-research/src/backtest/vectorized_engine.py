@@ -2,6 +2,48 @@
 import polars as pl
 
 
+def simulate_listings(bars: pl.DataFrame, weights: pl.DataFrame, cost_bps: float) -> pl.DataFrame:
+    """Mark holdings at the last known close and trade only on sessions with a quote."""
+    if not 0 <= cost_bps < 10_000:
+        raise ValueError("Fees must be between zero and 10000 basis points")
+    panel = bars.select("symbol", "timestamp", "adj_close").join(
+        weights, on=["symbol", "timestamp"], how="left", validate="1:1",
+    ).sort("timestamp", "symbol")
+    values: dict[str, float] = {}
+    last_prices: dict[str, float] = {}
+    cash = previous = 1.0
+    records = []
+    for (timestamp,), cohort in panel.group_by("timestamp", maintain_order=True):
+        targets = {}
+        for symbol, _, price, target in cohort.iter_rows():
+            if symbol in values:
+                values[symbol] *= price / last_prices[symbol]
+            last_prices[symbol] = price
+            targets[symbol] = target or 0.0
+        gross = cash + sum(values.values())
+        if gross <= 0:
+            raise ValueError("Portfolio depleted")
+        locked = sum(abs(value) for symbol, value in values.items() if symbol not in targets)
+        budget = max(0.0, gross - locked)
+        deltas = {symbol: weight * budget - values.get(symbol, 0.0)
+                  for symbol, weight in targets.items()}
+        traded = sum(abs(delta) for delta in deltas.values())
+        fees = traded * cost_bps / 10_000
+        for symbol, delta in deltas.items():
+            values[symbol] = values.get(symbol, 0.0) + delta
+            if not values[symbol]:
+                del values[symbol]
+        cash -= sum(deltas.values()) + fees
+        equity = gross - fees
+        if equity <= 0:
+            raise ValueError("Costs depleted the portfolio")
+        records.append(dict(timestamp=timestamp, gross_return=gross / previous - 1,
+                            turnover=traded / gross, cost=fees / previous,
+                            net_return=equity / previous - 1, equity=equity))
+        previous = equity
+    return pl.DataFrame(records)
+
+
 def build_weights(features: pl.DataFrame, top_n: int, weighting: str) -> pl.DataFrame:
     if top_n < 1 or weighting not in {"long_only", "dollar_neutral"}:
         raise ValueError("Set positive top_n and supported weighting")

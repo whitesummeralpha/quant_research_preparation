@@ -10,6 +10,7 @@ dependencies = ["yfinance>=0.2.65", "requests>=2.32", "duckdb>=1.2", "polars>=1.
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+reports = ["quantstats>=0.0.77", "pandas<3"]
 
 [project.scripts]
 equity-ingest = "data_pipeline.ingest:main"

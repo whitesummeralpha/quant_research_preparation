@@ -125,6 +125,22 @@ before the vendor's first bar or reconstruct unavailable delisted prices.
 
 ## Optional research example
 
+On GitHub, open **Actions → Run equity backtest → Run workflow** and select a
+config and region list. Results are downloadable for 30 days. Setting
+`commit_results` also publishes metrics and the Markdown summary to Git.
+Use `pip install -e '.[reports]'` for local HTML generation. The full CLI is
+`python run_experiment.py --config configs/baseline_momentum.yaml --regions ALL`.
+It writes the QuantStats tear sheet, alpha diagnostics, CSVs, metrics JSON,
+and summary under a timestamped `experiments/` directory. Quantile spread
+compounding uses only the one-session horizon to avoid overlap.
+
+The daily workflow produces a plain-text and HTML digest after the data job.
+Set the repository Actions secrets `SMTP_USERNAME` and `SMTP_PASSWORD` to the
+Gmail sender address and its app password. The digest is sent to
+`whitesummeralpha@gmail.com`. Without both secrets GitHub still produces a
+downloadable preview. Net added rows are the change in database row count,
+and an inactive listing is one removed from the monitored current directory.
+
 ```sh
 equity-experiment --config configs/baseline_momentum.yaml
 ```

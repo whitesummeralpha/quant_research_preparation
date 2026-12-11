@@ -1,0 +1,87 @@
+name: Run equity backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_path:
+        description: YAML config relative to the quant-research package
+        type: string
+        default: configs/baseline_momentum.yaml
+      regions:
+        description: ALL or comma-separated region codes
+        type: string
+        default: ALL
+      commit_results:
+        description: Commit metrics.json and summary.md to main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: research_workspace/quant-research
+    outputs:
+      folder: ${{ steps.run.outputs.folder }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backtest and report libraries
+        run: python -m pip install -e '.[reports]'
+      - name: Run experiment
+        id: run
+        env:
+          CONFIG_PATH: ${{ inputs.config_path }}
+          REGIONS: ${{ inputs.regions }}
+        run: |
+          config="$(realpath -- "$CONFIG_PATH")"
+          case "$config" in "$PWD/configs/"*.yaml|"$PWD/configs/"*.yml) ;; *) exit 2 ;; esac
+          folder="experiments/$(date -u +%Y%m%dT%H%M%SZ)_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          python run_experiment.py --config "$config" --regions "$REGIONS" --output-dir "$folder"
+          cat "$folder/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backtest-results
+          path: research_workspace/quant-research/${{ steps.run.outputs.folder }}/
+          if-no-files-found: error
+          retention-days: 30
+  publish-metrics:
+    if: inputs.commit_results
+    needs: backtest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: daily-equity-data-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: backtest-results
+          path: ${{ runner.temp }}/report
+      - name: Commit headline results
+        env:
+          FOLDER: ${{ needs.backtest.outputs.folder }}
+        working-directory: research_workspace/quant-research
+        run: |
+          mkdir -p "$FOLDER"
+          cp "$RUNNER_TEMP/report/"{metrics.json,summary.md} "$FOLDER/"
+          git add -- "$FOLDER/metrics.json" "$FOLDER/summary.md"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Save backtest headline metrics'
+          git push origin HEAD:main
