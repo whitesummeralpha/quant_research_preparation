@@ -19,7 +19,7 @@ def test_only_admitted_catalogue_symbols_enter_daily_ingestion(tmp_path: Path):
     config.write_text("markets: {US: {currency: USD, calendar: XNYS}}", encoding="utf-8")
     with closing(connect(tmp_path)) as db, db:
         for symbol, status in (("PENDING", "pending"), ("LIVE", "admitted"), ("DEAD", "inactive")):
-            db.execute("INSERT INTO listing_inventory VALUES (?,?,?,?,?,NULL,NULL)",
+            db.execute("INSERT INTO listing_inventory(region,symbol,yahoo,last_seen,status,checked_at,error) VALUES (?,?,?,?,?,NULL,NULL)",
                        ("US", symbol, symbol, "2026-12-11", status))
     live, = enrolled_instruments(config, tmp_path)
     assert (live.symbol, live.currency, live.calendar) == ("LIVE", "USD", "XNYS")

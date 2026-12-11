@@ -19,12 +19,9 @@ def verify(root: Path, config: Path) -> None:
     if bars.select("symbol", "timestamp").is_duplicated().any():
         raise ValueError("Duplicate symbol/timestamp keys in the published dataset")
     with closing(sqlite3.connect(root / "metadata.db")) as db:
-        pruned = {row[0] for row in db.execute(
-            "SELECT symbol FROM liquidity_screen WHERE status='pruned'"
-        )}
-        expected = configured - pruned
-        if not expected.issubset(set(bars["symbol"])) or pruned.intersection(bars["symbol"]):
-            raise ValueError("Published symbols do not match the retained watchlist")
+        if not configured.issubset(set(bars["symbol"])):
+            raise ValueError("Published bars are missing a configured or admitted symbol")
+        expected = set(bars["symbol"])
         status = db.execute("SELECT status FROM runs ORDER BY started_at DESC LIMIT 1").fetchone()
         if status != ("ok",):
             raise ValueError(f"Latest ingestion did not complete successfully: {status}")

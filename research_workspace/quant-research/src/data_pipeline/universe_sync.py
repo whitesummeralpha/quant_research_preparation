@@ -1,5 +1,4 @@
 """Listing inventory, storage screening and causal local-currency liquidity."""
-from dataclasses import dataclass
 import csv
 import math
 from pathlib import Path
@@ -8,7 +7,7 @@ import polars as pl
 
 from .providers import Instrument
 
-THRESHOLDS = ("min_storage_adv_60d", "min_tradable_adv_20d", "min_price")
+THRESHOLDS = ("min_tradable_adv_20d", "min_price")
 
 
 def instruments(config: dict, directory: Path) -> list[Instrument]:
@@ -50,9 +49,9 @@ def enrolled_instruments(config_path: Path, root: Path) -> list[Instrument]:
     existing = {asset.symbol for asset in instruments(config, config_path.parent)}
     with closing(connect(root)) as db:
         rows = db.execute(
-            "SELECT region, symbol, yahoo FROM listing_inventory WHERE status='admitted' ORDER BY region, symbol"
+            "SELECT region, symbol, yahoo FROM listing_inventory WHERE status IN ('admitted','bulk') ORDER BY region, symbol"
         ).fetchall()
-    new = [{"region": region, "symbol": symbol, "yahoo": yahoo}
+    new = [{"region": region, "symbol": symbol, "yahoo": yahoo, "allow_sparse": True}
            for region, symbol, yahoo in rows if symbol not in existing]
     return instruments({"markets": config.get("markets", {}), "symbols": new}, config_path.parent)
 
@@ -68,28 +67,3 @@ def liquidity_columns(bars: pl.DataFrame, asset: Instrument) -> pl.DataFrame:
          & (last_price >= asset.min_price)).fill_null(False).alias("in_universe"),
     )
 
-
-@dataclass(frozen=True)
-class Screen:
-    active: int
-    adv: float | None
-    retain: bool
-
-
-def storage_screen(bars: pl.DataFrame, asset: Instrument, published: bool) -> Screen:
-    if bars.is_empty():
-        return Screen(0, None, False)
-    if asset.min_storage_adv_60d == 0:
-        return Screen(bars.tail(252).filter(pl.col("volume") > 0).height, None, True)
-    turnover = pl.col("raw_close") * pl.col("volume") * asset.quote_multiplier
-    history = bars.sort("timestamp").select(
-        (pl.col("volume") > 0).fill_null(False).cast(pl.Int32)
-        .rolling_sum(252, min_samples=1).alias("active"),
-        turnover.rolling_median(60).alias("median"),
-        pl.col("in_universe").fill_null(False),
-    )
-    latest = history.row(-1, named=True)
-    qualified = (pl.col("active") >= 60) & (pl.col("median") >= asset.min_storage_adv_60d)
-    # Keep past research eligibility and never delete previously published observations.
-    retain = published or not history.filter(qualified | pl.col("in_universe")).is_empty()
-    return Screen(latest["active"], latest["median"], retain)

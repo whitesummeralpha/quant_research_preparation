@@ -20,18 +20,18 @@ def _set_bars(root, assets):
                             adj_close=100.0, raw_close=100.0, volume=12.0)
                        for symbol in symbols]
             pl.DataFrame(records, schema=SCHEMA).write_parquet(target)
-            db.execute("INSERT OR REPLACE INTO partitions VALUES (?,?,?)", (region, 2025, relative))
+            db.execute("INSERT OR REPLACE INTO partitions(region,year,path) VALUES (?,?,?)", (region, 2025, relative))
 
 
 def test_digest_counts_regions_and_listing_transitions(tmp_path):
     _set_bars(tmp_path, {"US": ["A"], "IN": ["B.NS"]})
     with closing(connect(tmp_path)) as db, db:
-        db.execute("INSERT INTO listing_inventory VALUES ('IN','B.NS','B.NS','2025-01-06','admitted',NULL,NULL)")
+        db.execute("INSERT INTO listing_inventory(region,symbol,yahoo,last_seen,status,checked_at,error) VALUES ('IN','B.NS','B.NS','2025-01-06','admitted',NULL,NULL)")
     before = snapshot(tmp_path)
     _set_bars(tmp_path, {"US": ["A", "C"], "IN": ["B.NS"]})
     with closing(connect(tmp_path)) as db, db:
         db.execute("UPDATE listing_inventory SET status='inactive' WHERE symbol='B.NS'")
-        db.execute("INSERT INTO listing_inventory VALUES ('US','C','C','2025-01-06','admitted',NULL,NULL)")
+        db.execute("INSERT INTO listing_inventory(region,symbol,yahoo,last_seen,status,checked_at,error) VALUES ('US','C','C','2025-01-06','admitted',NULL,NULL)")
         db.execute("INSERT INTO runs VALUES ('run', ?, NULL, 'ok')", (datetime.now(UTC).isoformat(),))
         db.execute("INSERT INTO events VALUES ('run','C','replaced','')")
         db.execute("INSERT INTO events VALUES ('run','X','failed','rate limited <429>')")

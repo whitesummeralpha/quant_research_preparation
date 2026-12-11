@@ -30,11 +30,12 @@ class Instrument:
     calendar: str
     stooq: str | None = None
     tiingo: str | None = None
-    min_storage_adv_60d: float = 0
     min_tradable_adv_20d: float = 0
     min_price: float = 0
     quote_multiplier: float = 1
     currency: str | None = None
+    end_date: str | None = None
+    allow_sparse: bool = False
 
 
 @dataclass(frozen=True)

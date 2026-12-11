@@ -42,7 +42,7 @@ def snapshot(root: Path) -> dict:
                               for rid, ts, symbol, state, detail in db.execute(
                                   "SELECT r.id,r.started_at,e.symbol,e.status,e.detail "
                                   "FROM events e JOIN runs r ON r.id=e.run_id "
-                                  "WHERE e.status IN ('failed','repair') ORDER BY r.started_at"
+                                  "WHERE e.status IN ('failed','repair','coverage_warning') ORDER BY r.started_at"
                               )]
     provider = (pl.coalesce("provider_source", "source") if "provider_source" in bars.columns
                 else pl.col("source"))

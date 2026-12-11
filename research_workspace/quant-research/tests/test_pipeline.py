@@ -108,7 +108,7 @@ def test_india_and_japan_historical_sessions_and_unchanged_partition(tmp_path: P
     assert update(tmp_path, assets, start, "full", [provider], first) == {}
     before = {}
     for region in vendor_days:
-        path = tmp_path / "processed" / "1d" / region / "year=2015" / "data.parquet"
+        path = tmp_path / "processed" / "1d" / region / "year=2015" / "month=12" / "data.parquet"
         before[path] = (path.stat().st_mtime_ns, path.read_bytes())
     assert update(tmp_path, assets, start, "incremental", [provider], later) == {}
     assert update(tmp_path, assets, start, "incremental", [provider], later) == {}
@@ -145,22 +145,18 @@ def test_liquidity_uses_only_prior_price_and_volume(tmp_path):
     assert not modified["in_universe"][21]
 
 
-def test_storage_pruning_and_duckdb_schema(tmp_path):
+def test_illiquid_symbols_are_retained_but_are_ineligible(tmp_path):
     from data_pipeline.storage import SCHEMA
 
-    thin = Instrument("THIN", "THIN", "US", "XNYS", min_storage_adv_60d=5_000_000,
+    thin = Instrument("THIN", "THIN", "US", "XNYS",
                       min_tradable_adv_20d=6_000_000, min_price=2)
-    vendor = FixtureProvider()
-    assert update(tmp_path, [ASSET, thin], SESSIONS[0], "full", [vendor], NOW) == {}
+    assert update(tmp_path, [ASSET, thin], SESSIONS[0], "full", [FixtureProvider()], NOW) == {}
     bars = load_bars(tmp_path)
     assert bars.schema == SCHEMA
-    assert set(bars["symbol"]) == {"AAPL"}
+    assert set(bars["symbol"]) == {"AAPL", "THIN"}
+    assert not bars.filter(pl.col("symbol") == "THIN")["in_universe"].any()
     assert not bars.select("symbol", "timestamp").is_duplicated().any()
-    with sqlite3.connect(tmp_path / "metadata.db") as db:
-        assert db.execute("SELECT active_252, status FROM liquidity_screen WHERE symbol='THIN'").fetchone() == (
-            len(SESSIONS), "pruned",
-        )
-        assert db.execute("SELECT retained, pruned FROM liquidity_region_counts").fetchone() == (1, 1)
+
 
 
 def test_incremental_vendor_omission_preserves_previously_published_session(tmp_path):
@@ -178,3 +174,37 @@ def test_incremental_vendor_omission_preserves_previously_published_session(tmp_
     assert update(tmp_path, [ASSET], start, "incremental", [OmittingProvider()],
                   NOW + timedelta(minutes=1)) == {}
     assert load_bars(tmp_path).equals(original)
+
+
+def test_monthly_migration_and_shard_merge(tmp_path):
+    from contextlib import closing
+    from data_pipeline.regional import merge
+    from data_pipeline.storage import connect
+    from shutil import copyfile
+    import json
+
+    root = tmp_path / "root"
+    source = tmp_path / "worker"
+    shard = tmp_path / "shards" / "region-US"
+    initial = [ASSET]
+    assert update(root, initial, SESSIONS[0], "full", [FixtureProvider()], NOW) == {}
+    original = load_bars(root)
+    original.write_parquet(root / "processed/1d/US/year=2025/data.parquet")
+    with closing(connect(root)) as db, db:
+        db.execute("DELETE FROM partitions")
+        db.execute("INSERT INTO partitions(region,year,path) VALUES ('US',2025,?)",
+                   ("processed/1d/US/year=2025/data.parquet",))
+    import shutil
+    shutil.copytree(root, source)
+    assert update(source, initial, SESSIONS[0], "incremental", [FixtureProvider()],
+                  NOW + timedelta(days=1)) == {}
+    shard.mkdir(parents=True)
+    shutil.copytree(source / "processed", shard / "processed")
+    copyfile(source / "metadata.db", shard / "metadata.db")
+    (shard / "shard.json").write_text(json.dumps(
+        {"region": "US", "symbols": ["AAPL"], "rows": original.height, "runs": [], "errors": {}}
+    ), encoding="utf-8")
+    merge(root, tmp_path / "shards", {"US"})
+    assert load_bars(root).equals(original)
+    assert (root / "processed/1d/US/year=2025/month=01/data.parquet").is_file()
+    assert not (root / "processed/1d/US/year=2025/data.parquet").exists()

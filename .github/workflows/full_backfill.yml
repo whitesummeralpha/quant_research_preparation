@@ -1,0 +1,14 @@
+name: Full equity backfill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    uses: ./.github/workflows/daily_ingest.yml
+    with:
+      historical: true
+    secrets: inherit

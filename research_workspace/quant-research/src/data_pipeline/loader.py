@@ -27,11 +27,15 @@ def load_bars(root: Path, *, region: str | None = None, symbols: list[str] | Non
         else:
             if as_of.tzinfo is None:
                 raise ValueError("as_of must be timezone-aware")
+            version_fields = {row[1] for row in db.execute("PRAGMA table_info(partition_versions)")}
+            month = "month" if "month" in version_fields else "0"
             records = db.execute(
-                "SELECT path FROM (SELECT path, row_number() OVER "
-                "(PARTITION BY region, year ORDER BY observed_at DESC, id DESC) AS rank "
+                f"WITH versions AS (SELECT region, year, {month} AS month, path, observed_at, id "
                 "FROM partition_versions WHERE observed_at <= ? AND (? IS NULL OR region=?) "
-                "AND year BETWEEN ? AND ?) WHERE rank=1",
+                "AND year BETWEEN ? AND ?), ranked AS (SELECT *, row_number() OVER "
+                "(PARTITION BY region,year,month ORDER BY observed_at DESC,id DESC) AS rank, "
+                "max(month) OVER (PARTITION BY region,year) AS max_month FROM versions) "
+                "SELECT path FROM ranked WHERE rank=1 AND (month>0 OR max_month=0)",
                 (as_of.astimezone(UTC).isoformat(), region, region, *years),
             ).fetchall()
     if not records:

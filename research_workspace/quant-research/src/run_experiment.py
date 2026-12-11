@@ -116,7 +116,7 @@ def run(config_path: Path, regions: str | None = None, output_dir: Path | None =
                 "at the last mark until a new quote arrives; delisting proceeds are not inferred."]
     daily_by_region, weights_by_region, diagnostics, decay_tables = {}, [], [], []
     for region in selected:
-        frame = bars.filter(pl.col("region") == region)
+        frame = bars.filter((pl.col("region") == region) & pl.col("adj_close").is_not_null())
         if frame.filter(pl.col("session") >= start)["session"].n_unique() < 2:
             warnings.append(f"{region}: fewer than two sessions in the requested dates; omitted.")
             continue

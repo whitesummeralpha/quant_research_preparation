@@ -40,7 +40,7 @@ print(bars.select("symbol", "timestamp", "raw_close", "adj_close", "volume").tai
 
 Inputs are cached as immutable symbol-level vendor exports in `data/raw/`.
 Processed files use stable paths at
-`data/processed/1d/{region}/year=YYYY/data.parquet`. The updater writes each
+`data/processed/1d/{region}/year=YYYY/month=MM/data.parquet`. The updater writes each
 changed partition in sorted order with Zstandard compression. When incoming
 rows match their stored values, they retain the original observation time and
 the partition is untouched. Corporate-action revisions can update older years.
@@ -97,31 +97,31 @@ does not use FX conversion or maintain point-in-time index membership.
 
 ## Listing inventory and liquidity
 
-Configure thresholds per market in `configs/universe.yaml`. Thresholds are in
-major local currency units. UK symbols quoted in pence use an explicit
-0.01 multiplier. Each market can add a `listings_csv` path relative to the
-configuration with `symbol,yahoo,calendar` fields and optional per-symbol
-overrides. The bundled symbols seed the initial watchlist. GitHub Actions
-also refreshes the current NSE equity and US Nasdaq Trader inventories,
-recording every supported candidate in SQLite. Each run backfills up to 12
-candidates per market. Symbols passing the storage screen join daily
-ingestion automatically; failed or pruned candidates are retried after seven
-days. Removed listings retain their published history. These directories
-cover currently listed issues and do not reconstruct historical delistings.
-UK and Japan continue to use the seed list until their inventories are added.
+The workflow runs independent market jobs for US, CA, BR, UK (stored as GB),
+DE, FR, NL, CH, IN, JP, HK, CN, KR, TW, AU and SG. A single writer merges
+completed shards into SQLite and publishes the checked monthly Parquet files.
+Missing or failed shards retain their previous published data.
 
-On backfill and every seven days for pruned symbols, the updater screens
-trailing 60-session median traded value and active days in 252 sessions.
-Screen results and regional counts are stored in SQLite. Previously published
-symbols and symbols shown to have qualified historically are retained to avoid
-erasing their research history. Newly screened symbols without a qualifying
-period are skipped. Bars without usable raw price or volume cannot qualify
-against configured liquidity thresholds.
+US and India use exchange directories, Japan uses the JPX listed-issues
+workbook, and the other configured markets use FinanceDatabase mapped by
+listing suffix. Coverage depends on the directories and provider histories.
+There is no ingestion liquidity gate. Raw NSE Bhavcopy batches have no
+per-ticker admission cap. Unadjusted-only rows remain available for research
+and are excluded from return runs until adjusted prices arrive. Other markets
+resume up to 250 history requests per region per run using SQLite checkpoints.
+A symbol that disappeared from a current directory retains its published
+history.
+
+Use **Actions ? Full equity backfill** for the next historical batch. This
+includes adjusted history for NSE listings and Tiingo-supported delisted US
+stocks with a last date in 2015 or later. Tiingo history requires a working
+`TIINGO_API_KEY`. Historical runs are resumable, and each can leave candidates
+pending or record provider errors.
 
 `adv_20d` at t is the median traded value over the 20 preceding bars.
 `in_universe` also requires the previous bar's price to pass the market floor.
-Projects should consume this stored mask. It does not encode listing membership
-before the vendor's first bar or reconstruct unavailable delisted prices.
+These columns are for strategy selection. They do not determine which rows
+are written. UK quotes in pence use an explicit 0.01 multiplier.
 
 ## Optional research example
 
@@ -145,7 +145,7 @@ and an inactive listing is one removed from the monitored current directory.
 equity-experiment --config configs/baseline_momentum.yaml
 ```
 
-The example reads a synchronized US panel. Recent bars warm up the rolling
+The runner evaluates each market on its own session clock and ranks by timestamp and region. Recent bars warm up the rolling
 features. Cross-sectional ranks include only assets meeting the trailing
 20-bar median price-times-volume threshold. Forward labels are computed
 separately for diagnostics. The output includes target weights, daily
