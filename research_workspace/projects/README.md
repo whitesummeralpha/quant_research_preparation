@@ -2,6 +2,8 @@
 
 The first project is [Deep Learning Statistical Arbitrage replication](dlsa_replication/README.md). Its workspace is set up for independent implementation. Use the catalogue's project_candidates.csv for future projects and start each with [the project specification template](templates/project_spec.md).
 
+[Ernie Chan's Algorithmic Trading in Python](chan_algorithmic_trading/README.md) is a three-day book study with chapter exercises and replication checks.
+
 Suggested per-project layout once selected:
 - README.md and SPEC.md: hypothesis, sources and approved design.
 - configs/: reproducible experiment settings.
